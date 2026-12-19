@@ -119,6 +119,107 @@ describe('editorReducer', () => {
   });
 });
 
+describe('the selection after undo and redo', () => {
+  /** r → a → (a1, a2), and b. */
+  const wide = (): MindMap => ({
+    ...base(),
+    root: { id: 'r', text: 'Root', children: [
+      { id: 'a', text: 'A', children: [{ id: 'a1', text: 'A1', children: [] }, { id: 'a2', text: 'A2', children: [] }] },
+      { id: 'b', text: 'B', children: [] },
+    ] },
+  });
+  const sel = (id: string) => reduce(initEditor(wide()), { type: 'select', id });
+  const added = (s: EditorState, how: 'addChild' | 'addSibling', text: string) =>
+    reduce(reduce(s, { type: how }), { type: 'commitEdit', text });
+
+  it('stays as it is while the selected topic is still there', () => {
+    let s = reduce(sel('a1'), { type: 'setEmphasis', id: 'a1', emphasis: 'key' });
+    s = reduce(s, { type: 'select', id: 'b' });
+    s = reduce(s, { type: 'undo' });
+    expect(s.selectedId).toBe('b');
+    s = reduce(s, { type: 'redo' });
+    expect(s.selectedId).toBe('b');
+  });
+
+  it('undoing an added topic goes back to the topic it was added from, not to the central topic: Enter again adds beside it again', () => {
+    let s = added(sel('a1'), 'addSibling', 'New');
+    expect(s.selectedId).not.toBe('a1');
+    s = reduce(s, { type: 'undo' });
+    expect(s.selectedId).toBe('a1');
+    s = added(s, 'addSibling', 'Again');
+    const a = s.map.root.children[0];
+    expect(a.children.map((c) => c.text)).toEqual(['A1', 'Again', 'A2']);
+  });
+
+  it('the same for a child (Tab) and for pasted topics: back to the topic they were put under', () => {
+    let s = reduce(added(sel('a2'), 'addChild', 'Child'), { type: 'undo' });
+    expect(s.selectedId).toBe('a2');
+    s = reduce(sel('b'), { type: 'pasteNodes', nodes: [{ id: 'p1', text: 'Pasted', children: [] }] });
+    expect(s.selectedId).toBe('p1');
+    expect(reduce(s, { type: 'undo' }).selectedId).toBe('b');
+  });
+
+  it('step by step back through several added topics, each time to where that step started', () => {
+    let s = added(sel('a1'), 'addChild', 'One');
+    const one = s.selectedId!;
+    s = added(s, 'addSibling', 'Two');
+    s = added(s, 'addChild', 'Three');
+    s = reduce(s, { type: 'undo' });
+    expect(s.map.root.children[0].children[0].children.map((c) => c.text)).toEqual(['One', 'Two']);
+    s = reduce(s, { type: 'undo' });
+    expect(s.selectedId).toBe(one);
+    s = reduce(s, { type: 'undo' });
+    expect(s.selectedId).toBe('a1');
+  });
+
+  it('redo that takes the selected topic away goes to what was selected after that step the first time', () => {
+    // Delete a1: a2 is selected after it. Undo, select a1 again, redo: a1 is gone again.
+    let s = reduce(sel('a1'), { type: 'delete' });
+    expect(s.selectedId).toBe('a2');
+    s = reduce(s, { type: 'undo' });
+    s = reduce(s, { type: 'select', id: 'a1' });
+    s = reduce(s, { type: 'redo' });
+    expect(s.selectedId).toBe('a2');
+  });
+
+  it('with several topics selected, those still there stay selected; when none is, it goes back like for one', () => {
+    let s = added(sel('b'), 'addSibling', 'N1');
+    const n1 = s.selectedId!;
+    s = added(s, 'addSibling', 'N2');
+    const n2 = s.selectedId!;
+    s = reduce(s, { type: 'selectMany', ids: [n1, n2] });
+    s = reduce(s, { type: 'undo' });
+    expect(selectedIds(s)).toEqual([n1]);
+    s = reduce(s, { type: 'undo' });
+    expect(selectedIds(s)).toEqual(['b']);
+  });
+
+  it('with nothing selected, nothing is selected afterwards either', () => {
+    let s = added(sel('a1'), 'addSibling', 'New');
+    s = reduce(s, { type: 'selectMany', ids: [] });
+    s = reduce(s, { type: 'undo' });
+    expect(s.selectedId).toBeNull();
+  });
+
+  it('a selection that a fold hides after the step moves to the folded topic, as always', () => {
+    // Fold a, then undo while... the other way round: unfolded a with a1 selected; redo folds a again.
+    let s = reduce(sel('a'), { type: 'toggleFold' });
+    s = reduce(s, { type: 'undo' });
+    s = reduce(s, { type: 'select', id: 'a1' });
+    s = reduce(s, { type: 'redo' });
+    expect(s.selectedId).toBe('a');
+  });
+
+  it('when the whole map is swapped (the outline replaced it) and comes back, each map has the selection it was left with', () => {
+    let s = reduce(sel('a1'), { type: 'replaceRoot', root: { id: 'other', text: 'Other', children: [{ id: 'o1', text: 'O1', children: [] }] } });
+    s = reduce(s, { type: 'select', id: 'o1' });
+    s = reduce(s, { type: 'undo' });
+    expect(s.selectedId).toBe('a1');
+    s = reduce(s, { type: 'redo' });
+    expect(s.selectedId).toBe('o1');
+  });
+});
+
 describe('importance, priority, marker and note', () => {
   const sel = (id: string) => reduce(initEditor(base()), { type: 'select', id });
   const nodeA = (s: EditorState) => s.map.root.children[0];

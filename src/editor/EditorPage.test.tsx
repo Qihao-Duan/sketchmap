@@ -1359,6 +1359,100 @@ describe('Text width', () => {
   });
 });
 
+describe('Undo and redo leave the view where it is', () => {
+  const chain: MindMap = { ...map, root: { ...map.root, children: [
+    { id: 'child00001', text: 'Alpha', children: [
+      { id: 'child00002', text: 'A topic some way to the right', children: [
+        { id: 'child00003', text: 'A deep topic, further to the right still', children: [] },
+      ] },
+    ] },
+  ] } };
+  /** A canvas 600 px wide, of which the Details panel covers 296 px: only a part of the map fits. */
+  const sized = () => vi.spyOn(SVGElement.prototype, 'getBoundingClientRect').mockReturnValue({
+    x: 0, y: 0, width: 600, height: 500, top: 0, left: 0, right: 600, bottom: 500, toJSON: () => ({}),
+  } as DOMRect);
+  const view = () => container.querySelector('g.world')!.getAttribute('transform');
+  const selected = () => container.querySelector('g.topic.selected')?.getAttribute('data-id') ?? null;
+  const select = (id: string) => {
+    const hit = container.querySelector(`g.topic[data-id="${id}"] rect.hit`)!;
+    for (const type of ['pointerdown', 'pointerup']) {
+      act(() => void hit.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons: type === 'pointerdown' ? 1 : 0 })));
+    }
+  };
+  /** The wheel moves the canvas without touching the selection. */
+  const wheel = (deltaX: number) =>
+    act(() => void container.querySelector('.canvas')!.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaX, deltaY: 0 })));
+  afterEach(() => vi.restoreAllMocks());
+
+  it('the view follows the selection when a key moves it, as before', () => {
+    sized();
+    mount(fakeApi(), chain);
+    const before = view();
+    select('child00003');
+    keydown({ key: 'ArrowLeft' });
+    keydown({ key: 'ArrowRight' });
+    expect(selected()).toBe('child00003');
+    expect(view()).not.toBe(before);
+  });
+
+  it('undoing an added topic leaves the view, and selects the topic it was added from instead of the central one', async () => {
+    sized();
+    mount(fakeApi(), chain);
+    select('child00003');
+    keydown({ key: 'Enter' });
+    const box = container.querySelector('textarea.inline-editor') as HTMLTextAreaElement;
+    type(box, 'New');
+    keydown({ key: 'Enter' }, box);
+    expect(topics()).toBe(5);
+    const seen = view();
+    keydown({ key: 'z', metaKey: true });
+    expect(topics()).toBe(4);
+    expect(selected()).toBe('child00003');
+    expect(view()).toBe(seen);
+    // Nor a moment later, when the save and a new measuring of the text have come back.
+    await advance(1500);
+    expect(view()).toBe(seen);
+    keydown({ key: 'z', metaKey: true, shiftKey: true });
+    expect(topics()).toBe(5);
+    expect(view()).toBe(seen);
+  });
+
+  it('the view stays also when the selected topic is out of it after the step; the next key that moves the selection brings it into view again', async () => {
+    sized();
+    mount(fakeApi(), chain);
+    select('child00003');
+    await click('Key');
+    // Look somewhere else: the selected topic is far outside the view now.
+    wheel(-900);
+    const seen = view();
+    keydown({ key: 'z', metaKey: true });
+    expect(pressedIn('Importance')).toEqual(['Normal']);
+    expect(view()).toBe(seen);
+    await advance(1500);
+    expect(view()).toBe(seen);
+    keydown({ key: 'z', metaKey: true, shiftKey: true });
+    expect(pressedIn('Importance')).toEqual(['Key']);
+    expect(view()).toBe(seen);
+    // The toolbar's buttons are the same undo and redo.
+    await click('Undo');
+    await click('Redo');
+    expect(view()).toBe(seen);
+    keydown({ key: 'ArrowLeft' });
+    expect(selected()).toBe('child00002');
+    expect(view()).not.toBe(seen);
+  });
+
+  it('any other change still brings the selected topic into view: only undo and redo hold the view', async () => {
+    sized();
+    mount(fakeApi(), chain);
+    select('child00003');
+    wheel(-900);
+    const away = view();
+    await click('Key');
+    expect(view()).not.toBe(away);
+  });
+});
+
 describe('Copy, cut and paste of topics', () => {
   const image = { key: 'img/abcdefghijklmnopqrstu/k.png', w: 200, h: 100 };
   const rich: MindMap = { ...map, root: { ...map.root, children: [

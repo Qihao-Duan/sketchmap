@@ -824,6 +824,79 @@ test('the image’s handle is part of the canvas: moved under the toolbar, it is
   expect(onTop).toContain('toolbar');
 });
 
+test('undo and redo leave the view where it is; undoing an added topic selects the topic it was added from, not the central one', async ({ page }) => {
+  await openNewMap(page);
+  await page.locator('g.topic').click();
+  for (const text of ['Alpha branch', 'Alpha one, a longer topic', 'Alpha one one, longer still', 'Deep topic at the end']) {
+    await page.keyboard.press('Tab');
+    await page.keyboard.type(text);
+    await page.keyboard.press('Enter');
+  }
+  // Zoomed in on the end of the branch: the central topic is far out of the view.
+  for (let i = 0; i < 4; i++) await page.getByRole('button', { name: 'Zoom in' }).click();
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowRight');
+  await settled(page);
+  const topic = (text: string) => page.locator('g.topic', { has: page.locator('text', { hasText: text }) });
+  const view = () => page.locator('g.world').getAttribute('transform');
+  await expect(topic('Deep topic')).toHaveClass(/selected/);
+  const central = (await page.locator('g.topic').first().locator('rect.hit').boundingBox())!;
+  expect(central.x + central.width).toBeLessThan(0);
+
+  // Add a topic beside the deep one, then undo: nothing moves, and the deep topic is the selected one again.
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('New');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('g.topic')).toHaveCount(6);
+  await settled(page);
+  const seen = await view();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(page.locator('g.topic')).toHaveCount(5);
+  await expect(topic('Deep topic')).toHaveClass(/selected/);
+  await expect(page.getByTestId('save-status')).toHaveText('Saved', { timeout: 10_000 });
+  await settled(page);
+  expect(await view()).toBe(seen);
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expect(page.locator('g.topic')).toHaveCount(6);
+  await settled(page);
+  expect(await view()).toBe(seen);
+  // The toolbar's Undo is the same.
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.locator('g.topic')).toHaveCount(5);
+  await settled(page);
+  expect(await view()).toBe(seen);
+
+  // Enter again adds beside the deep topic again: its parent is one step to the left.
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Again');
+  await page.keyboard.press('Enter');
+  await expect(topic('Again')).toHaveClass(/selected/);
+  await page.keyboard.press('ArrowLeft');
+  await expect(topic('Alpha one one')).toHaveClass(/selected/);
+
+  // A change to the selected topic, then a look somewhere else (the wheel moves the canvas until the topic
+  // is out of the view), then undo and redo: the view stays there, and does not go back to the topic.
+  await page.getByRole('button', { name: 'Key', exact: true }).click();
+  await settled(page);
+  const stage = (await page.locator('.canvas').boundingBox())!;
+  await page.mouse.move(stage.x + 300, stage.y + 200);
+  await page.mouse.wheel(-1500, 0);
+  await expect.poll(async () => (await topic('Alpha one one').locator('rect.hit').boundingBox())!.x).toBeGreaterThan(stage.x + stage.width);
+  const elsewhere = await view();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(page.getByRole('button', { name: 'Normal', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await settled(page);
+  expect(await view()).toBe(elsewhere);
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expect(page.getByRole('button', { name: 'Key', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await settled(page);
+  expect(await view()).toBe(elsewhere);
+  // The next key that moves the selection brings it into view again.
+  await page.keyboard.press('ArrowLeft');
+  await expect(topic('Alpha one, a longer')).toHaveClass(/selected/);
+  await expect.poll(view).not.toBe(elsewhere);
+});
+
 test('⌘/Ctrl C, X and V with the browser’s own clipboard: a topic is copied with its branch and its note, cut, and pasted elsewhere; kept after a reload', async ({ page }) => {
   await openNewMap(page);
   await page.locator('g.topic').click();

@@ -31,7 +31,7 @@ import { LinkPrompt } from './LinkPrompt';
 import { navigate } from './navigate';
 import { OutlinePanel } from './OutlinePanel';
 import { pictureSize } from './pictureSize';
-import { editorReducer, initEditor, selectedIds } from './store';
+import { editorReducer, initEditor, selectedIds, type EditorAction } from './store';
 import { heldTopics, holdTopics, watchClipboard } from './topicClipboard';
 import { steppedWrap } from './wrapStep';
 import type { View } from './viewport';
@@ -57,7 +57,17 @@ export interface EditorProps {
 }
 
 export function Editor({ initial, etag, api, measureFactory = canvasMeasure, storage = browserStorage(), googleSession = false }: EditorProps) {
-  const [state, dispatch] = useReducer(editorReducer, initial, initEditor);
+  const [state, send] = useReducer(editorReducer, initial, initEditor);
+  /**
+   * True from an undo or a redo until the next change the user makes: the canvas then stays where it is
+   * (see where the view follows the selection, below). A save coming back is no change of the user's.
+   */
+  const holdView = useRef(false);
+  const dispatch = useCallback((action: EditorAction) => {
+    if (action.type === 'undo' || action.type === 'redo') holdView.current = true;
+    else if (action.type !== 'serverSaved') holdView.current = false;
+    send(action);
+  }, []);
   const factory = useRef(measureFactory);
   const [measure, setMeasure] = useState<Measure>(() => factory.current());
   const layout = useMemo(
@@ -199,7 +209,12 @@ export function Editor({ initial, etag, api, measureFactory = canvasMeasure, sto
     };
   }, [chars]);
 
+  // The view follows the selected topic: when the selection moves, and when a change moves the topic.
+  // Not after an undo or a redo: the user is looking at what the step changes, to see that it went back,
+  // and the canvas moving under that takes it out of sight. This holds until the next change of theirs,
+  // so a later re-measuring of the text (new fonts) does not move the canvas either.
   useEffect(() => {
+    if (holdView.current) return;
     if (state.selectedId !== null) canvas.current?.ensureVisible(state.selectedId);
   }, [state.selectedId, layout]);
 

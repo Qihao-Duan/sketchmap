@@ -95,20 +95,34 @@ function targetsOf(state: EditorState, id: string): Set<string> {
 }
 
 /**
- * After the map changed underneath (undo, redo): the selected topics that still exist, or the root. With
+ * What was selected in a map when the editor last left it: for a step back, the selection from just
+ * before the change that is undone. Kept beside the history (a map in it is never changed), and gone
+ * with the map.
+ */
+const selectedIn = new WeakMap<MindMap, Pick<EditorState, 'selectedId' | 'extraIds'>>();
+const rememberSelection = (state: EditorState) => void selectedIn.set(state.map, { selectedId: state.selectedId, extraIds: state.extraIds });
+
+/**
+ * The selection after the map changed underneath (undo, redo), where `map` is the map gone to. The
+ * selected topics that are still there stay selected. When none is (the step took away an added or
+ * pasted topic), the selection is what it was when that map was left, so that the next key acts where
+ * the last one did, and not on the central topic; the central topic only when that is gone too. With
  * nothing selected, nothing is selected afterwards either.
  */
 function survivingSelection(map: MindMap, state: EditorState): Pick<EditorState, 'selectedId' | 'extraIds'> {
   if (state.selectedId === null) return { selectedId: null, extraIds: NONE };
-  if (!state.extraIds.length) return { selectedId: keepSelection(map, state.selectedId), extraIds: NONE };
-  const wanted = new Set(selectedIds(state));
-  const found = new Set<string>();
-  T.eachNode(map.root, (n) => void (wanted.has(n.id) && found.add(n.id)));
-  const [first, ...rest] = selectedIds(state).filter((id) => found.has(id));
-  return { selectedId: first ?? map.root.id, extraIds: rest.length ? rest : NONE };
+  const there = new Set<string>();
+  T.eachNode(map.root, (n) => void there.add(n.id));
+  const left = selectedIn.get(map);
+  for (const ids of [selectedIds(state), left ? selectedIds(left) : []]) {
+    const [first, ...rest] = ids.filter((id) => there.has(id));
+    if (first !== undefined) return { selectedId: first, extraIds: rest.length ? rest : NONE };
+  }
+  return { selectedId: map.root.id, extraIds: NONE };
 }
 
 function commit(state: EditorState, next: MindMap, patch: Partial<EditorState> = {}): EditorState {
+  rememberSelection(state);
   const past = [...state.past, state.map].slice(-HISTORY_LIMIT);
   // A main branch that arrived without a side (pasted, moved in) keeps the one it is shown on from now on.
   const settled = produce(next, (d) => void T.settleSides(d.root));
@@ -124,10 +138,6 @@ function dropNewTopic(state: EditorState): EditorState {
     ...state, map: prev, past: state.past.slice(0, -1), editing: null,
     selectedId: f?.parent?.id ?? prev.root.id, extraIds: NONE, revision: state.revision + 1,
   };
-}
-
-function keepSelection(map: MindMap, id: string): string {
-  return T.findNode(map.root, id) ? id : map.root.id;
 }
 
 /** Every topic hidden inside a folded branch, mapped to the outermost folded topic that hides it. */
@@ -432,6 +442,7 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
     case 'undo': {
       const prev = state.past[state.past.length - 1];
       if (!prev) return state;
+      rememberSelection(state);
       return {
         ...state, map: prev, past: state.past.slice(0, -1), future: [state.map, ...state.future],
         editing: null, ...survivingSelection(prev, state), revision: state.revision + 1,
@@ -441,6 +452,7 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
     case 'redo': {
       const next = state.future[0];
       if (!next) return state;
+      rememberSelection(state);
       return {
         ...state, map: next, past: [...state.past, state.map].slice(-HISTORY_LIMIT), future: state.future.slice(1),
         editing: null, ...survivingSelection(next, state), revision: state.revision + 1,
