@@ -21,6 +21,24 @@ function topicLine(n: MapNode): string {
   return t.trimEnd();
 }
 
+/**
+ * Topics as text for the clipboard: one topic without subtopics is its line alone, anything else is nested
+ * `- ` bullets, 2 spaces per level, which paste as a nested list elsewhere and read back as an outline
+ * here. A topic with nothing to write (an image alone) gets a word in its place: an empty bullet would be
+ * skipped when read back, and its subtopics would hang from the wrong topic.
+ */
+export function topicsToText(nodes: readonly MapNode[]): string {
+  const line = (n: MapNode) => topicLine(n) || (n.image ? '(image)' : '(no text)');
+  if (nodes.length === 1 && !nodes[0].children.length) return line(nodes[0]);
+  const out: string[] = [];
+  const walk = (node: MapNode, depth: number) => {
+    out.push(`${'  '.repeat(depth)}- ${line(node)}`);
+    for (const c of node.children) walk(c, depth + 1);
+  };
+  for (const n of nodes) walk(n, 0);
+  return out.join('\n');
+}
+
 /** Reads back what `topicLine` writes: a leading 🔴/🟠/🔵, a leading marker and a space, and a whole item in **…** (spec §9). */
 export function readDecorations(raw: string): Pick<MapNode, 'text' | 'priority' | 'emoji' | 'emphasis'> {
   let text = raw;

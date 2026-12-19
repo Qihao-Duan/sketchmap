@@ -12,6 +12,9 @@ export type Command =
   /** Move the current topic one place that way among its siblings. */
   | { type: 'reorder'; dir: Direction }
   | { type: 'selectAll' }
+  /** The selected topics, with their branches, go to the clipboard; a cut then removes them. */
+  | { type: 'copy' }
+  | { type: 'cut' }
   | { type: 'selectOne' }
   | { type: 'emphasis'; delta: 1 | -1 }
   | { type: 'priority'; value: 0 | 1 | 2 | 3 }
@@ -39,6 +42,9 @@ export function keyToCommand(e: KeyInput): Command | null {
     if (key === 'y') return { type: 'redo' };
     if (key === 'k') return { type: 'link' };
     if (key === 'a') return { type: 'selectAll' };
+    // With Shift or Alt these are the browser's (⌘⇧C opens its inspector). Paste has no key here: it
+    // comes as an event, with the clipboard's content.
+    if ((key === 'c' || key === 'x') && !e.shiftKey && !e.altKey) return { type: key === 'c' ? 'copy' : 'cut' };
     if (e.key === '/') return { type: 'fold' };
     if (e.key in ARROWS && !e.shiftKey && !e.altKey) return { type: 'reorder', dir: ARROWS[e.key] };
     return null;

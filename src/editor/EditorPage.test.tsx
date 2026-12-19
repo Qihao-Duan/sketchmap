@@ -10,6 +10,7 @@ import { layoutMap } from '../layout';
 import type { LayoutKind, MapNode, MindMap } from '../shared/types';
 import { draftKey } from './autosave';
 import { Editor, EditorPage } from './EditorPage';
+import { forgetHeldTopics } from './topicClipboard';
 
 // jsdom can't decode images (createImageBitmap/OffscreenCanvas aren't implemented): stub prepareImage,
 // keeping the real displaySize/IMAGE_SIZES so the rest of the image flow behaves like production.
@@ -1355,6 +1356,289 @@ describe('Text width', () => {
     // It wraps at 230 px: four of these words to a line, however many are typed.
     type(ta, long);
     expect(parseFloat(ta.style.width)).toBe(190 + 32 + 5);
+  });
+});
+
+describe('Copy, cut and paste of topics', () => {
+  const image = { key: 'img/abcdefghijklmnopqrstu/k.png', w: 200, h: 100 };
+  const rich: MindMap = { ...map, root: { ...map.root, children: [
+    { id: 'child00001', text: 'Alpha', emphasis: 'highlight', note: 'A note', wrap: 420, children: [
+      { id: 'child00003', text: 'One\nwith a second line', children: [] },
+      { id: 'child00004', text: '', image, children: [] },
+    ] },
+    { id: 'child00002', text: 'Beta', children: [] },
+  ] } };
+  const ALPHA_TEXT = '- Alpha\n  - One with a second line\n  - (image)';
+  let clip: string | null;
+  let writeText: ReturnType<typeof vi.fn<(text: string) => Promise<void>>>;
+  beforeEach(() => {
+    forgetHeldTopics();
+    clip = null;
+    writeText = vi.fn(async (text: string) => {
+      clip = text;
+    });
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  });
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, 'clipboard');
+    vi.restoreAllMocks();
+  });
+
+  /** A press of ⌘C or ⌘X, and the time the clipboard takes to answer. */
+  const press = async (key: 'c' | 'x', target: EventTarget = window) => {
+    const ev = new KeyboardEvent('keydown', { key, metaKey: true, bubbles: true, cancelable: true });
+    act(() => void target.dispatchEvent(ev));
+    await advance(0);
+    return ev;
+  };
+  const pointer = (id: string, init: MouseEventInit = {}) => {
+    const hit = container.querySelector(`g.topic[data-id="${id}"] rect.hit`)!;
+    for (const type of ['pointerdown', 'pointerup']) {
+      act(() => void hit.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons: type === 'pointerdown' ? 1 : 0, ...init })));
+    }
+  };
+  const select = (id: string) => pointer(id);
+  const alsoSelect = (id: string) => pointer(id, { shiftKey: true });
+  const banner = () => container.querySelector('.banner[role="status"]')?.textContent ?? null;
+  const lastSaved = async (api: ApiClient) => {
+    await advance(1500);
+    return vi.mocked(api.saveMap).mock.calls.at(-1)![0];
+  };
+  const bare = (node: MapNode): unknown => ({ ...node, id: '', children: node.children.map(bare) });
+  const allIds = (node: MapNode): string[] => [node.id, ...node.children.flatMap(allIds)];
+
+  it('⌘C puts the selected topic, with its branch, on the clipboard as text, and changes nothing in the map', async () => {
+    const api = fakeApi();
+    mount(api, rich);
+    select('child00001');
+    const ev = await press('c');
+    expect(ev.defaultPrevented).toBe(true);
+    expect(clip).toBe(ALPHA_TEXT);
+    expect(topics()).toBe(5);
+    await advance(1500);
+    expect(api.saveMap).not.toHaveBeenCalled();
+    expect(banner()).toBeNull();
+  });
+
+  it('Ctrl C does the same (Windows, Linux)', async () => {
+    mount(fakeApi(), rich);
+    select('child00002');
+    act(() => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true })));
+    await advance(0);
+    expect(clip).toBe('Beta');
+  });
+
+  it('⌘V then pastes the copy under the selected topic, with what a text cannot carry, as one undo step', async () => {
+    const api = fakeApi();
+    mount(api, rich);
+    select('child00001');
+    await press('c');
+    select('child00002');
+    paste(clip!);
+    expect(topics()).toBe(8);
+    const saved = await lastSaved(api);
+    const [alpha, beta] = saved.root.children;
+    // The note, the importance, the text width, the line break and the image are all there, under Beta.
+    expect(beta.children.map(bare)).toEqual([bare(rich.root.children[0])]);
+    // The original is untouched, and the copy has ids of its own.
+    expect(bare(alpha)).toEqual(bare(rich.root.children[0]));
+    expect(new Set(allIds(saved.root)).size).toBe(8);
+    // The first pasted topic is the selected one.
+    expect(container.querySelector('g.topic.selected')!.getAttribute('data-id')).toBe(beta.children[0].id);
+    keydown({ key: 'z', metaKey: true });
+    expect(topics()).toBe(5);
+  });
+
+  it('pasted twice, every topic still has an id of its own', async () => {
+    const api = fakeApi();
+    mount(api, rich);
+    select('child00001');
+    await press('c');
+    select('child00002');
+    paste(clip!);
+    select('child00002');
+    paste(clip!);
+    const saved = await lastSaved(api);
+    expect(saved.root.children[1].children).toHaveLength(2);
+    expect(new Set(allIds(saved.root)).size).toBe(11);
+  });
+
+  it('⌘X puts the topics on the clipboard and removes them; undo brings them back; ⌘V puts them somewhere else', async () => {
+    const api = fakeApi();
+    mount(api, rich);
+    select('child00001');
+    await press('x');
+    expect(clip).toBe(ALPHA_TEXT);
+    expect(topics()).toBe(2);
+    keydown({ key: 'z', metaKey: true });
+    expect(topics()).toBe(5);
+    keydown({ key: 'z', metaKey: true, shiftKey: true });
+    expect(topics()).toBe(2);
+    select('child00002');
+    paste(clip!);
+    const saved = await lastSaved(api);
+    expect(saved.root.children).toHaveLength(1);
+    expect(saved.root.children[0].children.map(bare)).toEqual([bare(rich.root.children[0])]);
+  });
+
+  it('with several topics selected, the top-most of them go, in the order of the map', async () => {
+    mount(fakeApi(), rich);
+    select('child00002');
+    alsoSelect('child00003');
+    alsoSelect('child00001');
+    await press('c');
+    expect(clip).toBe(`${ALPHA_TEXT}\n- Beta`);
+    await press('x');
+    expect(topics()).toBe(1);
+  });
+
+  it('the central topic is never cut: alone it is left as it is, with others they go and it stays; copied, it is the whole map', async () => {
+    mount(fakeApi(), rich);
+    await press('x');
+    expect(writeText).not.toHaveBeenCalled();
+    expect(topics()).toBe(5);
+    await press('c');
+    expect(clip).toBe(`- Root\n${`${ALPHA_TEXT}\n- Beta`.replace(/^/gm, '  ')}`);
+    keydown({ key: 'a', metaKey: true });
+    await press('x');
+    expect(clip).toBe(`${ALPHA_TEXT}\n- Beta`);
+    expect(topics()).toBe(1);
+  });
+
+  it('a cut waits for the clipboard: when the browser refuses, nothing is removed, and a notice says so', async () => {
+    writeText.mockRejectedValue(new Error('NotAllowedError'));
+    mount(fakeApi(), rich);
+    select('child00001');
+    await press('x');
+    expect(topics()).toBe(5);
+    expect(banner()).toContain('Not cut');
+    expect(banner()).toContain('Nothing was removed');
+    await press('c');
+    expect(banner()).toContain('Not copied');
+    // The next copy that works takes the notice away.
+    writeText.mockImplementation(async (text: string) => {
+      clip = text;
+    });
+    await press('c');
+    expect(banner()).toBeNull();
+  });
+
+  it('a cut removes only what it copied: if the selection moves on before the clipboard answers, nothing is removed', async () => {
+    let answer!: () => void;
+    writeText.mockImplementation(() => new Promise<void>((resolve) => {
+      answer = resolve;
+    }));
+    mount(fakeApi(), rich);
+    select('child00001');
+    await press('x');
+    select('child00002');
+    await act(async () => {
+      answer();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(topics()).toBe(5);
+  });
+
+  it('where the browser gives a page no clipboard (not a secure page), a notice says so and a cut removes nothing', async () => {
+    Reflect.deleteProperty(navigator, 'clipboard');
+    mount(fakeApi(), rich);
+    select('child00001');
+    await press('x');
+    expect(topics()).toBe(5);
+    expect(banner()).toContain('Not cut');
+  });
+
+  it('text selected on the page is the browser’s to copy: the keys are left to it', async () => {
+    mount(fakeApi(), rich);
+    select('child00001');
+    vi.spyOn(window, 'getSelection').mockReturnValue({ toString: () => 'some words of the panel' } as Selection);
+    for (const key of ['c', 'x'] as const) expect((await press(key)).defaultPrevented).toBe(false);
+    expect(writeText).not.toHaveBeenCalled();
+    expect(topics()).toBe(5);
+  });
+
+  it('in a text field the keys are the field’s: the note, and a topic’s open text box', async () => {
+    mount(fakeApi(), rich);
+    select('child00001');
+    const note = container.querySelector('textarea[aria-label="Note"]') as HTMLTextAreaElement;
+    act(() => note.focus());
+    expect((await press('x', note)).defaultPrevented).toBe(false);
+    act(() => note.blur());
+    keydown({ key: 'F2' });
+    const box = container.querySelector('textarea.inline-editor') as HTMLTextAreaElement;
+    expect((await press('c', box)).defaultPrevented).toBe(false);
+    expect((await press('x', box)).defaultPrevented).toBe(false);
+    expect(writeText).not.toHaveBeenCalled();
+    expect(topics()).toBe(5);
+  });
+
+  it('with the keyboard on a button, the keys still copy and cut topics', async () => {
+    mount(fakeApi(), rich);
+    select('child00002');
+    const button = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Automatic')!;
+    act(() => button.focus());
+    await press('c', button);
+    expect(clip).toBe('Beta');
+    await press('x', button);
+    expect(topics()).toBe(4);
+  });
+
+  it('with nothing selected the keys do nothing', async () => {
+    mount(fakeApi(), rich);
+    const svg = container.querySelector('svg')!;
+    for (const type of ['pointerdown', 'pointerup']) {
+      act(() => void svg.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons: type === 'pointerdown' ? 1 : 0 })));
+    }
+    expect(container.querySelector('g.topic.selected')).toBeNull();
+    await press('c');
+    await press('x');
+    expect(writeText).not.toHaveBeenCalled();
+    expect(topics()).toBe(5);
+  });
+
+  it('a text copied somewhere else since is pasted as that text', async () => {
+    const api = fakeApi();
+    mount(api, rich);
+    select('child00001');
+    await press('c');
+    select('child00002');
+    paste('- Alpha\n  - Something else');
+    const saved = await lastSaved(api);
+    expect(saved.root.children[1].children.map((c) => [c.text, c.note, c.children.map((d) => d.text)])).toEqual([['Alpha', undefined, ['Something else']]]);
+  });
+
+  it('pasted with nothing selected, the topics are not added and the notice says to select a topic', async () => {
+    mount(fakeApi(), rich);
+    select('child00001');
+    await press('c');
+    const svg = container.querySelector('svg')!;
+    for (const type of ['pointerdown', 'pointerup']) {
+      act(() => void svg.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons: type === 'pointerdown' ? 1 : 0 })));
+    }
+    paste(clip!);
+    expect(topics()).toBe(5);
+    expect(banner()).toContain('Not pasted');
+  });
+
+  it('pasted into another map (another tab), everything comes along but the images, and a notice says so', async () => {
+    mount(fakeApi(), rich);
+    select('child00001');
+    await press('c');
+    act(() => roots.splice(0).forEach((root) => root.unmount()));
+    container.remove();
+    forgetHeldTopics(); // the other tab has only what the browser's storage holds
+
+    const api = fakeApi();
+    const other: MindMap = { ...map, id: 'ABCDEFGHIJKLMNOPQRSTU', root: { id: 'root000009', text: 'Other map', children: [] } };
+    mount(api, other);
+    paste(clip!);
+    expect(topics()).toBe(4);
+    expect(container.querySelector('image.topic-image')).toBeNull();
+    expect(banner()).toContain('1 image was not pasted: an image stays with the map it was added to. Add it here again.');
+    const saved = await lastSaved(api);
+    const alpha = saved.root.children[0];
+    expect([alpha.note, alpha.emphasis, alpha.wrap]).toEqual(['A note', 'highlight', 420]);
+    expect(alpha.children.map((c) => [c.text, 'image' in c])).toEqual([['One\nwith a second line', false], ['(image)', false]]);
   });
 });
 

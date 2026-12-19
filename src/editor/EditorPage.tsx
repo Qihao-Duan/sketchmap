@@ -12,7 +12,7 @@ import { displaySize, IMAGE_SIZES, prepareImage } from '../io/imagePrep';
 import { mainBranchTextsInOutline, markdownLosses, parseOutline, toMarkdown } from '../io/markdown';
 import { layoutMap } from '../layout';
 import type { Measure } from '../layout/wrap';
-import { allText, carrySides, findNode } from '../model/tree';
+import { allText, carrySides, findNode, topMost } from '../model/tree';
 import { canvasMeasure, ensureFonts } from '../render/fonts';
 import { linkWhole, parseRich } from '../shared/rich';
 import { plainTitle } from '../shared/title';
@@ -31,6 +31,7 @@ import { navigate } from './navigate';
 import { OutlinePanel } from './OutlinePanel';
 import { pictureSize } from './pictureSize';
 import { editorReducer, initEditor, selectedIds } from './store';
+import { heldTopics, holdTopics } from './topicClipboard';
 import { steppedWrap } from './wrapStep';
 import type { View } from './viewport';
 
@@ -38,6 +39,11 @@ const IGNORE_KEYS_IN = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'A']);
 const LAYOUTS: Array<[LayoutKind, string]> = [['map', 'Mind map'], ['logic', 'Logic chart'], ['org', 'Org chart']];
 const DETAILS_KEY = 'sketchmap:details';
 const NOT_PASTED = 'Not pasted: no topic is selected. Click the topic the pasted topics should go under, then paste again.';
+const notCopied = (cut: boolean) =>
+  `Not ${cut ? 'cut' : 'copied'}: the browser did not let this page write to the clipboard.${cut ? ' Nothing was removed.' : ''}`;
+const isNotCopied = (notice: string | null) => notice === notCopied(false) || notice === notCopied(true);
+const imagesLeft = (n: number) =>
+  `${n} image${n === 1 ? ' was' : 's were'} not pasted: an image stays with the map it was added to. Add ${n === 1 ? 'it' : 'them'} here again.`;
 
 export interface EditorProps {
   initial: MindMap;
@@ -227,16 +233,20 @@ export function Editor({ initial, etag, api, measureFactory = canvasMeasure, sto
       }
       const html = e.clipboardData?.getData('text/html') ?? '';
       const text = e.clipboardData?.getData('text/plain') ?? '';
-      const parsed = (html ? parseHtmlOutline(html) : null) ?? (text.trim() ? parseOutline(text) : null);
-      if (!parsed) return;
+      // Topics copied or cut in this editor come back whole (see topicClipboard); anything else is read
+      // as an outline.
+      const own = heldTopics(text, stateRef.current.map.id, storage);
+      const parsed = own ? null : (html ? parseHtmlOutline(html) : null) ?? (text.trim() ? parseOutline(text) : null);
+      const nodes = own ? own.nodes : parsed ? (parsed.synthetic ? parsed.root.children : [parsed.root]) : null;
+      if (!nodes) return;
       e.preventDefault();
       if (stateRef.current.selectedId === null) {
         setNotice(NOT_PASTED);
         return;
       }
+      dispatch({ type: 'pasteNodes', nodes });
       // The paste has a topic to go to now: a notice left by one that had none is out of date.
-      setNotice((n) => (n === NOT_PASTED ? null : n));
-      dispatch({ type: 'pasteNodes', nodes: parsed.synthetic ? parsed.root.children : [parsed.root] });
+      setNotice((n) => (own?.imagesLeft ? imagesLeft(own.imagesLeft) : n === NOT_PASTED ? null : n));
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
@@ -348,6 +358,32 @@ export function Editor({ initial, etag, api, measureFactory = canvasMeasure, sto
     dispatch({ type: 'move', id, ...place, ...(place.side && { shown: shownSides(layoutRef.current) }), ...(alone && { alone }) });
   }, []);
 
+  /**
+   * ⌘/Ctrl C and X: the selected topics, with their branches, go to the clipboard, and X then removes
+   * them. Of topics selected inside one another the top-most go. A cut takes what Delete removes, so never
+   * the central topic; a copy with the central topic selected is the whole map.
+   */
+  const copySelection = useCallback((cut: boolean) => {
+    const s = stateRef.current;
+    const { root } = s.map;
+    const chosen = selectedIds(s);
+    const tops = !cut && chosen.includes(root.id) ? [root.id] : topMost(root, chosen);
+    if (!tops.length) return;
+    const refused = () => setNotice(notCopied(cut));
+    // No clipboard for the page where it is not served securely.
+    if (!navigator.clipboard) return refused();
+    const text = holdTopics(tops.map((id) => findNode(root, id)!.node), s.map.id, storage);
+    navigator.clipboard.writeText(text).then(() => {
+      setNotice((n) => (isNotCopied(n) ? null : n));
+      if (!cut) return;
+      // Only once the topics are on the clipboard, and only what was put there: not when the map or the
+      // selection changed while the browser was writing.
+      const now = stateRef.current;
+      const same = now.map.root === root && now.selectedId === s.selectedId && now.extraIds.join(' ') === s.extraIds.join(' ');
+      if (same && !now.editing) dispatch({ type: 'delete' });
+    }, refused);
+  }, [storage]);
+
   const run = useCallback((cmd: Command) => {
     const s = stateRef.current;
     // These need no selected topic.
@@ -401,10 +437,14 @@ export function Editor({ initial, etag, api, measureFactory = canvasMeasure, sto
       case 'selectOne':
         dispatch({ type: 'select', id: current });
         return;
+      case 'copy':
+      case 'cut':
+        copySelection(cmd.type === 'cut');
+        return;
       default:
         dispatch({ type: cmd.type });
     }
-  }, [move]);
+  }, [move, copySelection]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -412,8 +452,9 @@ export function Editor({ initial, etag, api, measureFactory = canvasMeasure, sto
       const t = e.target as HTMLElement | null;
       const cmd = keyToCommand(e);
       // Keys pressed in a field or on a control belong to it. The exceptions, for a focused button or link:
-      // it has no use for ⌘/Ctrl with an arrow, and left alone ⌘← would send the browser back; and undo
-      // and redo are the map's, so that a change made with a button can be taken back from there.
+      // it has no use for ⌘/Ctrl with an arrow, and left alone ⌘← would send the browser back; and undo,
+      // redo, copy and cut are the map's, so that a change made with a button can be taken back from
+      // there, and a click on a button does not stop the keys from working.
       const ownKeys = !!t && (IGNORE_KEYS_IN.has(t.tagName) || t.isContentEditable);
       const onControl = !!t && (t.tagName === 'BUTTON' || t.tagName === 'A');
       // Escape on a control of the Details panel gives the keyboard back to the map (a button there
@@ -423,7 +464,10 @@ export function Editor({ initial, etag, api, measureFactory = canvasMeasure, sto
         t.blur();
         return;
       }
-      if (ownKeys && !(onControl && (cmd?.type === 'reorder' || cmd?.type === 'undo' || cmd?.type === 'redo'))) return;
+      const copies = cmd?.type === 'copy' || cmd?.type === 'cut';
+      if (ownKeys && !(onControl && (cmd?.type === 'reorder' || cmd?.type === 'undo' || cmd?.type === 'redo' || copies))) return;
+      // Text selected on the page (the map's title, a line of the panel) is what copy and cut are for then.
+      if (copies && window.getSelection()?.toString().trim()) return;
       if (!cmd) return;
       e.preventDefault();
       run(cmd);

@@ -46,8 +46,22 @@ describe('keyToCommand', () => {
     expect(keyToCommand(k('å', { altKey: true, code: 'KeyA' }))).toBeNull();
     expect(keyToCommand(k('Tab', { shiftKey: true }))).toBeNull();
     expect(keyToCommand(k('Escape', { metaKey: true }))).toBeNull();
-    expect(keyToCommand(k('c', { metaKey: true }))).toBeNull();
+    expect(keyToCommand(k('p', { metaKey: true }))).toBeNull();
     expect(keyToCommand(k('ArrowUp', { metaKey: true, shiftKey: true }))).toBeNull();
     expect(keyToCommand(k('ArrowUp', { ctrlKey: true, altKey: true }))).toBeNull();
   });
+
+  it('⌘/Ctrl C copies and ⌘/Ctrl X cuts; with Shift or Alt they are the browser’s', () => {
+    const k = (key: string, extra: Partial<Parameters<typeof keyToCommand>[0]> = {}) =>
+      keyToCommand({ key, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...extra });
+    expect(k('c', { metaKey: true })).toEqual({ type: 'copy' });
+    expect(k('C', { ctrlKey: true })).toEqual({ type: 'copy' });
+    expect(k('x', { metaKey: true })).toEqual({ type: 'cut' });
+    expect(k('x', { ctrlKey: true })).toEqual({ type: 'cut' });
+    expect(k('c', { metaKey: true, shiftKey: true })).toBeNull();
+    expect(k('x', { metaKey: true, altKey: true })).toBeNull();
+    // ⌘/Ctrl V stays the browser's: the paste comes as an event, with the clipboard's content.
+    expect(k('v', { metaKey: true })).toBeNull();
+  });
 });
+
