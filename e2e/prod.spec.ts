@@ -59,6 +59,16 @@ test('the production build works under its strict CSP: editor, PNG export and vi
   await expect(page.locator('.details .text-width')).toContainText('The text wraps at');
   expect(violations).toEqual([]);
 
+  // Copy and paste of a topic work in the built app: the copy needs no inline style or script the CSP refuses.
+  const before = await page.locator('g.topic').count();
+  await page.keyboard.press('ControlOrMeta+c');
+  await page.keyboard.press('ControlOrMeta+v');
+  await expect(page.locator('g.topic')).toHaveCount(before + 1);
+  await expect(page.locator('.banner')).toHaveCount(0);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(page.locator('g.topic')).toHaveCount(before);
+  expect(violations).toEqual([]);
+
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'PNG' }).click();
   expect((await download).suggestedFilename()).toMatch(/\.png$/);

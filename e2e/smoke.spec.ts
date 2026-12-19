@@ -824,6 +824,135 @@ test('the image’s handle is part of the canvas: moved under the toolbar, it is
   expect(onTop).toContain('toolbar');
 });
 
+test('⌘/Ctrl C, X and V with the browser’s own clipboard: a topic is copied with its branch and its note, cut, and pasted elsewhere; kept after a reload', async ({ page }) => {
+  await openNewMap(page);
+  await page.locator('g.topic').click();
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('Alpha');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('One');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Beta');
+  await page.keyboard.press('Enter');
+  const topic = (text: string) => page.locator('g.topic', { has: page.locator('text', { hasText: text }) });
+  const note = page.locator('textarea[aria-label="Note"]');
+  await topic('Alpha').click();
+  await note.fill('A note');
+  await topic('Beta').click();
+  await expect(page.locator('g.topic')).toHaveCount(4);
+
+  // Copy Alpha (with One), paste it under Beta.
+  await topic('Alpha').click();
+  await page.keyboard.press('ControlOrMeta+c');
+  await expect(page.locator('g.topic')).toHaveCount(4);
+  await topic('Beta').click();
+  await page.keyboard.press('ControlOrMeta+v');
+  await expect(page.locator('g.topic')).toHaveCount(6);
+  await expect(topic('Alpha')).toHaveCount(2);
+  await expect(topic('One')).toHaveCount(2);
+  // The pasted topic is the selected one, and it has the note, which the text on the clipboard does not carry.
+  await expect(topic('Alpha').nth(1)).toHaveClass(/selected/);
+  await expect(note).toHaveValue('A note');
+  await expect(page.locator('.banner')).toHaveCount(0);
+
+  // Cut the first Alpha: it goes with its branch, and one undo brings it back.
+  await topic('Alpha').first().click();
+  await page.keyboard.press('ControlOrMeta+x');
+  await expect(page.locator('g.topic')).toHaveCount(4);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(page.locator('g.topic')).toHaveCount(6);
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expect(page.locator('g.topic')).toHaveCount(4);
+  // Paste it under the pasted One: three levels below Beta now. Reached with the arrow keys, which bring
+  // a topic into view; a click could land on the Details panel, which the longer branch runs under.
+  await topic('Beta').click();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await expect(topic('One')).toHaveClass(/selected/);
+  await page.keyboard.press('ControlOrMeta+v');
+  await expect(page.locator('g.topic')).toHaveCount(6);
+  await expect(topic('Alpha').nth(1)).toHaveClass(/selected/);
+  await expect(note).toHaveValue('A note');
+
+  await expect(page.getByTestId('save-status')).toHaveText('Saved', { timeout: 10_000 });
+  await page.reload();
+  await expect(page.locator('g.topic')).toHaveCount(6);
+  await topic('Beta').click();
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
+  await expect(topic('Alpha').nth(1)).toHaveClass(/selected/);
+  await expect(note).toHaveValue('A note');
+});
+
+test('text selected on the page is copied as text, and in the note ⌘/Ctrl X cuts the note’s text: neither touches the topics', async ({ page }) => {
+  await openNewMap(page);
+  await page.locator('g.topic').click();
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('Alpha');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('g.topic')).toHaveCount(2);
+  const note = page.locator('textarea[aria-label="Note"]');
+  // The title in the Details panel, selected with a triple click, then copied and pasted into the note.
+  await page.locator('.details .topic-title').click({ clickCount: 3 });
+  await page.keyboard.press('ControlOrMeta+c');
+  await note.click();
+  await page.keyboard.press('ControlOrMeta+v');
+  await expect(note).toHaveValue(/^Alpha\s*$/);
+  await expect(page.locator('g.topic')).toHaveCount(2);
+  // In the note the keys are the field's.
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.press('ControlOrMeta+x');
+  await expect(note).toHaveValue('');
+  await expect(page.locator('g.topic')).toHaveCount(2);
+  await page.keyboard.press('ControlOrMeta+v');
+  await expect(note).toHaveValue(/^Alpha\s*$/);
+
+  // A click on a topic ends a selection of text on the page, as a click anywhere else does: the keys are
+  // the topic's again, and what was selected before is not copied in its place.
+  await page.locator('.details .topic-title').click({ clickCount: 3 });
+  expect(await page.evaluate(() => window.getSelection()?.toString().trim())).toBe('Alpha');
+  await page.locator('g.topic').nth(1).click();
+  expect(await page.evaluate(() => window.getSelection()?.toString().trim() ?? '')).toBe('');
+  await page.keyboard.press('ControlOrMeta+c');
+  await page.locator('g.topic').first().click();
+  await page.keyboard.press('ControlOrMeta+v');
+  await expect(page.locator('g.topic')).toHaveCount(3);
+});
+
+test('a topic copied in one map and pasted into another map, in another tab, keeps its note; its image stays behind and a notice says so', async ({ page, context }) => {
+  await openNewMap(page);
+  await page.locator('g.topic').click();
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('Figure');
+  await page.keyboard.press('Enter');
+  await page.locator('input[aria-label="Image file"]').setInputFiles({ name: 'pixel.png', mimeType: 'image/png', buffer: PNG_2x2 });
+  await expect(page.locator('image.topic-image')).toHaveCount(1);
+  await page.locator('textarea[aria-label="Note"]').fill('Kept');
+  await page.locator('g.topic').first().click();
+  await page.locator('g.topic').nth(1).click();
+  await page.keyboard.press('ControlOrMeta+c');
+  // In the same map the copy has its image.
+  await page.keyboard.press('ControlOrMeta+v');
+  await expect(page.locator('image.topic-image')).toHaveCount(2);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(page.locator('image.topic-image')).toHaveCount(1);
+
+  const other = await context.newPage();
+  await other.goto('/');
+  await other.getByRole('button', { name: 'New map' }).click();
+  await other.waitForURL(/\/e\/[A-Za-z0-9_-]{21}$/);
+  await expect(other.locator('g.topic')).toHaveCount(1);
+  await other.locator('g.topic').click();
+  await other.keyboard.press('ControlOrMeta+v');
+  await expect(other.locator('g.topic')).toHaveCount(2);
+  await expect(other.locator('image.topic-image')).toHaveCount(0);
+  await expect(other.locator('.banner')).toContainText('1 image was not pasted');
+  await expect(other.locator('textarea[aria-label="Note"]')).toHaveValue('Kept');
+  await expect(other.locator('g.topic').nth(1)).toContainText('Figure');
+});
+
 const LONG_TEXT = 'Per-base diploid labels are built from the two haplotype assemblies, then checked against the short reads of the same sample, so every label has two kinds of evidence behind it.';
 
 /** The zoom of the canvas, read from the drawing. */

@@ -21,6 +21,7 @@ import { browserStorage } from '../storage';
 import { ThemePicker } from '../ThemePicker';
 import { Autosaver, draftKey, readDraft, type Draft, type SaveStatus } from './autosave';
 import { Canvas, type CanvasHandle } from './Canvas';
+import { putOnClipboard } from './clipboardWrite';
 import { DetailsPanel, NoTopicDetails } from './DetailsPanel';
 import { ConflictDialog, DraftBanner, SaveBadge, Toolbar } from './EditorChrome';
 import { InlineEditor } from './InlineEditor';
@@ -369,19 +370,17 @@ export function Editor({ initial, etag, api, measureFactory = canvasMeasure, sto
     const chosen = selectedIds(s);
     const tops = !cut && chosen.includes(root.id) ? [root.id] : topMost(root, chosen);
     if (!tops.length) return;
-    const refused = () => setNotice(notCopied(cut));
-    // No clipboard for the page where it is not served securely.
-    if (!navigator.clipboard) return refused();
     const text = holdTopics(tops.map((id) => findNode(root, id)!.node), s.map.id, storage);
-    navigator.clipboard.writeText(text).then(() => {
+    putOnClipboard(text, (ok) => {
+      if (!ok) return setNotice(notCopied(cut));
       setNotice((n) => (isNotCopied(n) ? null : n));
       if (!cut) return;
       // Only once the topics are on the clipboard, and only what was put there: not when the map or the
-      // selection changed while the browser was writing.
+      // selection changed while the browser was still writing (it usually answers at once).
       const now = stateRef.current;
       const same = now.map.root === root && now.selectedId === s.selectedId && now.extraIds.join(' ') === s.extraIds.join(' ');
       if (same && !now.editing) dispatch({ type: 'delete' });
-    }, refused);
+    });
   }, [storage]);
 
   const run = useCallback((cmd: Command) => {

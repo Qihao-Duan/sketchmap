@@ -103,7 +103,14 @@ Browsers: the editor and the embed need Chrome/Edge 123+, Firefox 120+ or Safari
   - Everything else (Tab, Enter, editing, the note, links, images, paste, fold, ⌘/Ctrl with an arrow) acts on one of them, the current topic: the one the Details panel names.
 - **Layout switch.** Pick **Mind map**, **Logic chart** or **Org chart** from the header; the choice is saved with the map.
 - **Outline.** The **Outline** button opens the map as a Markdown outline: edit the text (or paste one from elsewhere) and **Replace map with this**, or close without applying.
-- **Paste.** An outline or list copied from XMind, Notion or a text editor, pasted anywhere outside a text field, is added under the selected topic. ⌘Z undoes it.
+- **Copy, cut and paste topics.** ⌘/Ctrl C copies the selected topics with their branches, ⌘/Ctrl X cuts them, and ⌘/Ctrl V pastes them under the selected topic. Each is one undo step.
+  - A pasted topic comes back whole: its note, importance, priority, marker, text width, fold, line breaks and image. This also works between tabs of the same browser, so a branch can be moved from one map to another.
+  - Pasted into another map, a topic leaves its image behind, and a notice says so: an image is deleted with the map it was added to. Add the image again in the new map.
+  - Elsewhere (Notion, a text editor) the copy pastes as text: one topic as its text, a branch as a nested list. That text does not carry notes, images, Highlight, Aside or text widths.
+  - With several topics selected, the top-most of them go, each with its branch. The central topic is never cut; copied, it is the whole map.
+  - Text you have selected on the page, and text in a field (a topic's text box, the note), is copied and cut as text, as usual. A click on the canvas ends a selection of text on the page.
+  - If the browser refuses to write the clipboard, a notice says so, and a cut removes nothing.
+- **Paste from elsewhere.** An outline or list copied from XMind, Notion or a text editor, pasted anywhere outside a text field, is added under the selected topic. ⌘Z undoes it.
 - **Saving.** Changes are saved a second after you stop. If a save fails, the map is kept in this browser, the badge reads "Not saved, retrying", and the save is retried by itself with growing pauses, and straight away when the browser reports that the connection is back. If the browser blocks site data, the app still works, but it asks for the owner key on every page and keeps no local copy of unsaved changes.
 
 ## Topic details
@@ -160,6 +167,7 @@ In dark mode the drawing is inverted the way Excalidraw does it, but images are 
 - Sign in with Google is tested against a stand-in for Google (the Worker tests play Google's token endpoint, and the browser tests start from the session a sign-in ends in). It has not yet been tried against Google itself, which needs your own OAuth client.
 - Reading a note by tapping its icon in the Notion view is checked with the browsers' touch emulation, not yet on a real phone or in the Notion mobile app.
 - Dragging the corner of an image, or the bar on a topic's side, with a finger is checked with scripted touch events only, not yet on a real phone or tablet.
+- Copy, cut and paste of topics are checked with real key presses in Playwright's Chromium, Firefox and WebKit builds, which each have a clipboard of their own. They are not yet checked by hand in Chrome or Safari with the system clipboard. There is no button for them, so they need a keyboard.
 - The selection box needs a mouse or trackpad. On a touch screen a finger on the editor's background moves the canvas, as it does in the Notion view, where the left button also still moves the canvas.
 - Large maps get slower to edit, because every change redraws the whole map. Measured in headless Chromium on the development machine (2026-11-13), the time from an arrow key to the screen updating was 33 ms at 100 and 300 topics (33 ms is the shortest time this measurement can show), about 68 ms at 1000 and about 118 ms at 2000.
 - The Markdown outline keeps topic text, nesting, Key, priority and markers. Line breaks inside a topic, folded state, topic identity, Highlight, Aside, notes, images and text widths set by hand are not kept, so replacing the map from the outline removes them (undo brings them back).

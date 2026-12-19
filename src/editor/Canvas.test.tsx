@@ -355,6 +355,43 @@ describe('Canvas', () => {
     document.body.appendChild(container);
   });
 
+  describe('text selected elsewhere on the page', () => {
+    /** Selects the words of a paragraph beside the canvas, as a drag over a line of the Details panel does. */
+    function selectWords() {
+      const words = document.body.appendChild(document.createElement('p'));
+      words.textContent = 'Some words of the panel';
+      const range = document.createRange();
+      range.selectNodeContents(words);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      expect(selection.rangeCount).toBe(1);
+      return words;
+    }
+
+    it('a press on the canvas ends it, as a press anywhere else on a page does: the browser leaves it, because nothing on the canvas can be selected', () => {
+      mount();
+      for (const target of [hit('a'), container.querySelector('svg')!]) {
+        const words = selectWords();
+        press(target, 'pointerdown', 10, 10);
+        press(target, 'pointerup', 10, 10);
+        expect(window.getSelection()!.rangeCount).toBe(0);
+        words.remove();
+      }
+    });
+
+    it('the view-only page leaves it alone', () => {
+      container = document.createElement('div');
+      document.body.appendChild(container);
+      act(() => createRoot(container).render(<Canvas layout={layout} selectedId={null} interactive={false} onToggleFold={vi.fn()} />));
+      const words = selectWords();
+      press(container.querySelector('svg')!, 'pointerdown', 10, 10);
+      expect(window.getSelection()!.rangeCount).toBe(1);
+      window.getSelection()!.removeAllRanges();
+      words.remove();
+    });
+  });
+
   describe('drop', () => {
     const file = new File(['x'], 'photo.png', { type: 'image/png' });
 

@@ -802,7 +802,15 @@ export function Canvas({
   };
 
   return (
-    <div className="canvas" ref={canvasRef}>
+    <div
+      className="canvas"
+      ref={canvasRef}
+      // Nothing on the canvas can be selected as text, so the browser leaves a selection made elsewhere
+      // on the page (a line of the Details panel) as it is when the canvas is pressed. In the editor a
+      // press here ends it, as a press anywhere else on a page does: copy and cut then go to the topics
+      // again, and not to text selected before.
+      onPointerDownCapture={interactive ? () => window.getSelection()?.removeAllRanges() : undefined}
+    >
       <svg
         ref={svgRef}
         role="img"

@@ -1481,6 +1481,32 @@ describe('Copy, cut and paste of topics', () => {
     expect(saved.root.children[0].children.map(bare)).toEqual([bare(rich.root.children[0])]);
   });
 
+  it('where the browser’s own copy command works (it needs no permission), a cut removes its topics in the same key press', () => {
+    const written: Record<string, string> = {};
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: (command: string) => {
+      if (command !== 'copy') return false;
+      const ev = new Event('copy', { bubbles: true, cancelable: true });
+      Object.defineProperty(ev, 'clipboardData', { value: { setData: (type: string, value: string) => void (written[type] = value) } });
+      document.dispatchEvent(ev);
+      return true;
+    } });
+    try {
+      mount(fakeApi(), rich);
+      select('child00001');
+      keydown({ key: 'x', metaKey: true });
+      expect(written).toEqual({ 'text/plain': ALPHA_TEXT });
+      expect(topics()).toBe(2);
+      expect(writeText).not.toHaveBeenCalled();
+      // And the paste gets the topics back whole, as with the other way of copying.
+      select('child00002');
+      paste(written['text/plain']);
+      expect(topics()).toBe(5);
+      expect(container.querySelector('image.topic-image')).not.toBeNull();
+    } finally {
+      Reflect.deleteProperty(document, 'execCommand');
+    }
+  });
+
   it('with several topics selected, the top-most of them go, in the order of the map', async () => {
     mount(fakeApi(), rich);
     select('child00002');
