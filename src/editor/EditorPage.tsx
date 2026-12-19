@@ -9,7 +9,7 @@ import { buildExcalidraw, EXCALIDRAW_MIME, excalidrawLosses } from '../io/excali
 import { buildSvg, download, fileName, svgToPng, visibleText } from '../io/exportImage';
 import { parseHtmlOutline } from '../io/htmlOutline';
 import { displaySize, IMAGE_SIZES, prepareImage } from '../io/imagePrep';
-import { mainBranchTextsInOutline, markdownLosses, parseOutline, toMarkdown } from '../io/markdown';
+import { mainBranchTextsInOutline, markdownLosses, parseOutline, toMarkdown, topicsToText } from '../io/markdown';
 import { layoutMap } from '../layout';
 import type { Measure } from '../layout/wrap';
 import { allText, carrySides, findNode, topMost } from '../model/tree';
@@ -32,7 +32,7 @@ import { navigate } from './navigate';
 import { OutlinePanel } from './OutlinePanel';
 import { pictureSize } from './pictureSize';
 import { editorReducer, initEditor, selectedIds } from './store';
-import { heldTopics, holdTopics } from './topicClipboard';
+import { heldTopics, holdTopics, watchClipboard } from './topicClipboard';
 import { steppedWrap } from './wrapStep';
 import type { View } from './viewport';
 
@@ -220,6 +220,8 @@ export function Editor({ initial, etag, api, measureFactory = canvasMeasure, sto
     canvas.current?.fit();
   }, [detailsOpen]);
 
+  useEffect(() => watchClipboard(storage), [storage]);
+
   // Paste an outline (or plain lines) anywhere outside a text field: topics go under the selection.
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
@@ -235,8 +237,9 @@ export function Editor({ initial, etag, api, measureFactory = canvasMeasure, sto
       const html = e.clipboardData?.getData('text/html') ?? '';
       const text = e.clipboardData?.getData('text/plain') ?? '';
       // Topics copied or cut in this editor come back whole (see topicClipboard); anything else is read
-      // as an outline.
-      const own = heldTopics(text, stateRef.current.map.id, storage);
+      // as an outline. The editor puts only text on the clipboard: one that also holds HTML was written
+      // by something else since, even when its text is the same (the word copied from a page).
+      const own = html ? null : heldTopics(text, stateRef.current.map.id, storage);
       const parsed = own ? null : (html ? parseHtmlOutline(html) : null) ?? (text.trim() ? parseOutline(text) : null);
       const nodes = own ? own.nodes : parsed ? (parsed.synthetic ? parsed.root.children : [parsed.root]) : null;
       if (!nodes) return;
@@ -370,9 +373,11 @@ export function Editor({ initial, etag, api, measureFactory = canvasMeasure, sto
     const chosen = selectedIds(s);
     const tops = !cut && chosen.includes(root.id) ? [root.id] : topMost(root, chosen);
     if (!tops.length) return;
-    const text = holdTopics(tops.map((id) => findNode(root, id)!.node), s.map.id, storage);
-    putOnClipboard(text, (ok) => {
+    const nodes = tops.map((id) => findNode(root, id)!.node);
+    putOnClipboard(topicsToText(nodes), (ok) => {
       if (!ok) return setNotice(notCopied(cut));
+      // Held only now: after a refused copy the clipboard still holds the copy before it, and so must the page.
+      holdTopics(nodes, s.map.id, storage);
       setNotice((n) => (isNotCopied(n) ? null : n));
       if (!cut) return;
       // Only once the topics are on the clipboard, and only what was put there: not when the map or the

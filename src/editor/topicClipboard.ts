@@ -1,4 +1,5 @@
 import { topicsToText } from '../io/markdown';
+import { isWritingClipboard } from './clipboardWrite';
 import { newNodeId } from '../model/ids';
 import { IMAGE_KEY_RE, MARKERS, WRAP_MAX_PX, WRAP_MIN_PX, type MapNode } from '../shared/types';
 
@@ -8,7 +9,9 @@ import { IMAGE_KEY_RE, MARKERS, WRAP_MAX_PX, WRAP_MIN_PX, type MapNode } from '.
  * cannot carry (notes, Highlight and Aside, images, text widths, folds, line breaks), are held here: in
  * this tab, and in the browser's storage for the other tabs of this site. A paste gets them back when
  * the clipboard still holds the text that was put there for them; any other text on the clipboard means
- * that something else was copied since.
+ * that something else was copied since. The same text can also get there another way (the word copied
+ * from a field): `watchClipboard` drops what is held when the page sees such a copy, and the editor
+ * takes a clipboard that also holds HTML as written by something else.
  */
 const KEY = 'sketchmap:clipboard';
 
@@ -45,9 +48,41 @@ export function holdTopics(nodes: readonly MapNode[], mapId: string, storage: Cl
   return text;
 }
 
-/** For tests: this tab has copied nothing. */
-export function forgetHeldTopics(): void {
+/**
+ * Nothing is held any more: in this tab, and, with `storage`, for the other tabs too. Without it only
+ * this tab forgets (in tests: a tab that never copied).
+ */
+export function forgetHeldTopics(storage?: ClipboardStorage): void {
   inTab = null;
+  try {
+    storage?.removeItem(KEY);
+  } catch {
+    // blocked
+  }
+}
+
+/**
+ * Keeps what is held true to the clipboard while the editor is open. A copy or cut made any other way
+ * on the page (text in a field, words selected in a panel) puts something else on the clipboard, so
+ * nothing is held after it. And when another tab copies, what this tab holds in its own memory is out
+ * of date: the storage has the newer copy, or, when that tab could not store it, nothing. Returns what
+ * stops the watching.
+ */
+export function watchClipboard(storage: ClipboardStorage): () => void {
+  const onCopy = () => {
+    if (!isWritingClipboard()) forgetHeldTopics(storage);
+  };
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === KEY || e.key === null) inTab = null;
+  };
+  document.addEventListener('copy', onCopy, true);
+  document.addEventListener('cut', onCopy, true);
+  window.addEventListener('storage', onStorage);
+  return () => {
+    document.removeEventListener('copy', onCopy, true);
+    document.removeEventListener('cut', onCopy, true);
+    window.removeEventListener('storage', onStorage);
+  };
 }
 
 const isInt = (v: unknown, lo: number, hi: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi;

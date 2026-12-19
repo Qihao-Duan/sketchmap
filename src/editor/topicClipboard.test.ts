@@ -1,6 +1,8 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MapNode } from '../shared/types';
-import { forgetHeldTopics, heldTopics, holdTopics } from './topicClipboard';
+import { putOnClipboard } from './clipboardWrite';
+import { forgetHeldTopics, heldTopics, holdTopics, watchClipboard } from './topicClipboard';
 
 const HERE = 'abcdefghijklmnopqrstu';
 const ELSEWHERE = 'ABCDEFGHIJKLMNOPQRSTU';
@@ -158,3 +160,70 @@ describe('heldTopics: what a paste gets', () => {
     });
   });
 });
+
+describe('watchClipboard: what is held stays true to the clipboard', () => {
+  let stop: () => void;
+  let storage: Storage;
+  beforeEach(() => {
+    storage = memory();
+    stop = watchClipboard(storage);
+  });
+  afterEach(() => {
+    stop();
+    Reflect.deleteProperty(document, 'execCommand');
+  });
+  const topic = () => [n('a', 'Alpha', [], { note: 'A note' })];
+
+  it('a copy or a cut made any other way on the page (text in a field, words selected in the panel) ends it, in every tab', () => {
+    for (const type of ['copy', 'cut']) {
+      const text = holdTopics(topic(), HERE, storage);
+      const field = document.body.appendChild(document.createElement('textarea'));
+      field.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }));
+      field.remove();
+      expect(heldTopics(text, HERE, storage), type).toBeNull();
+      expect(storage.getItem('sketchmap:clipboard')).toBeNull();
+    }
+  });
+
+  it('the page’s own copy does not: its copy event is the one that puts the topics’ text on the clipboard', () => {
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: () => {
+      const ev = new Event('copy', { bubbles: true, cancelable: true });
+      Object.defineProperty(ev, 'clipboardData', { value: { setData: () => {} } });
+      document.dispatchEvent(ev);
+      return true;
+    } });
+    const text = holdTopics(topic(), HERE, storage);
+    let ok = false;
+    putOnClipboard(text, (done) => {
+      ok = done;
+    });
+    expect(ok).toBe(true);
+    expect(heldTopics(text, HERE, storage)).not.toBeNull();
+    // And a copy after it is another one again.
+    document.dispatchEvent(new Event('copy', { bubbles: true, cancelable: true }));
+    expect(heldTopics(text, HERE, storage)).toBeNull();
+  });
+
+  it('what this tab holds is dropped when another tab copies, also when that tab could not store its copy', () => {
+    const text = holdTopics(topic(), HERE, storage);
+    // The other tab's storage was full: it took the stored copy away, and holds its own in its memory.
+    storage.removeItem('sketchmap:clipboard');
+    window.dispatchEvent(new StorageEvent('storage', { key: 'sketchmap:clipboard', newValue: null }));
+    expect(heldTopics(text, HERE, storage)).toBeNull();
+    // The storage emptied as a whole (site data cleared) counts too; another key does not.
+    const again = holdTopics(topic(), HERE, storage);
+    window.dispatchEvent(new StorageEvent('storage', { key: 'sketchmap:details', newValue: '0' }));
+    expect(heldTopics(again, HERE, storage)).not.toBeNull();
+    storage.clear();
+    window.dispatchEvent(new StorageEvent('storage', { key: null }));
+    expect(heldTopics(again, HERE, storage)).toBeNull();
+  });
+
+  it('after it is stopped, nothing is watched', () => {
+    stop();
+    const text = holdTopics(topic(), HERE, storage);
+    document.dispatchEvent(new Event('copy', { bubbles: true, cancelable: true }));
+    expect(heldTopics(text, HERE, storage)).not.toBeNull();
+  });
+});
+

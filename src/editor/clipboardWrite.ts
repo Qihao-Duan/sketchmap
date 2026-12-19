@@ -20,6 +20,10 @@ export function putOnClipboard(text: string, done: (ok: boolean) => void): void 
   );
 }
 
+let writing = false;
+/** True while this page's own copy command runs: the copy event the page sees then is its own. */
+export const isWritingClipboard = (): boolean => writing;
+
 function copyCommand(text: string): boolean {
   if (typeof document.execCommand !== 'function') return false;
   const selection = window.getSelection();
@@ -41,10 +45,12 @@ function copyCommand(text: string): boolean {
     range.selectNodeContents(holder);
     selection.removeAllRanges();
     selection.addRange(range);
+    writing = true;
     return document.execCommand('copy');
   } catch {
     return false;
   } finally {
+    writing = false;
     document.removeEventListener('copy', onCopy, true);
     selection.removeAllRanges();
     holder.remove();

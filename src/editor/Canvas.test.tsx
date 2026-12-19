@@ -380,6 +380,20 @@ describe('Canvas', () => {
       }
     });
 
+    it('while a text field has the focus nothing is cleared: Safari would take the field’s caret with it, and what is typed next would be lost', () => {
+      mount();
+      const field = document.body.appendChild(document.createElement('textarea'));
+      field.focus();
+      const words = selectWords();
+      expect(document.activeElement).toBe(field);
+      press(hit('a'), 'pointerdown', 10, 10);
+      press(hit('a'), 'pointerup', 10, 10);
+      expect(window.getSelection()!.rangeCount).toBe(1);
+      window.getSelection()!.removeAllRanges();
+      words.remove();
+      field.remove();
+    });
+
     it('the view-only page leaves it alone', () => {
       container = document.createElement('div');
       document.body.appendChild(container);

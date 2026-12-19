@@ -921,6 +921,47 @@ test('text selected on the page is copied as text, and in the note ⌘/Ctrl X cu
   await expect(page.locator('g.topic')).toHaveCount(3);
 });
 
+test('a press on a topic’s bar leaves the note its caret; the same word copied as text after a topic was copied is pasted as text, without the topic’s note', async ({ page }) => {
+  await openNewMap(page);
+  await page.locator('g.topic').click();
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('Alpha');
+  await page.keyboard.press('Enter');
+  const note = page.locator('textarea[aria-label="Note"]');
+  await note.click();
+  await page.keyboard.type('abc');
+  // The bar on the topic's side is part of the canvas, and a press on it leaves the keyboard in the note.
+  // Typing goes on there (in Safari's engine the note once kept the focus and lost its caret).
+  const grip = (await page.locator('.wrap-handle').boundingBox())!;
+  await page.mouse.click(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await expect(note).toBeFocused();
+  await page.keyboard.type('d');
+  await expect(note).toHaveValue('abcd');
+
+  // Copy the topic, then the word "Alpha" from the Details panel as text, and paste: a topic with that
+  // text and nothing else, not the copied topic with its note.
+  await page.locator('g.topic').nth(1).click();
+  await page.keyboard.press('ControlOrMeta+c');
+  await page.locator('.details .topic-title').click({ clickCount: 3 });
+  await page.keyboard.press('ControlOrMeta+c');
+  await page.locator('g.topic').first().click();
+  await page.keyboard.press('ControlOrMeta+v');
+  await expect(page.locator('g.topic')).toHaveCount(3);
+  await expect(page.locator('g.topic').nth(2)).toHaveClass(/selected/);
+  await expect(note).toHaveValue('');
+
+  // With the keyboard on a button of the panel, a copy leaves it there, and the paste brings the topic whole.
+  await page.locator('g.topic').nth(1).click();
+  const automatic = page.getByRole('button', { name: 'Automatic' });
+  await automatic.focus();
+  await page.keyboard.press('ControlOrMeta+c');
+  await expect(automatic).toBeFocused();
+  await page.locator('g.topic').first().click();
+  await page.keyboard.press('ControlOrMeta+v');
+  await expect(page.locator('g.topic')).toHaveCount(4);
+  await expect(note).toHaveValue('abcd');
+});
+
 test('a topic copied in one map and pasted into another map, in another tab, keeps its note; its image stays behind and a notice says so', async ({ page, context }) => {
   await openNewMap(page);
   await page.locator('g.topic').click();

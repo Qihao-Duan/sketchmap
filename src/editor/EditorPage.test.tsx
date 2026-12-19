@@ -1399,6 +1399,13 @@ describe('Copy, cut and paste of topics', () => {
   };
   const select = (id: string) => pointer(id);
   const alsoSelect = (id: string) => pointer(id, { shiftKey: true });
+  /** Types a note for the selected topic and leaves the field, which saves it. */
+  const dispatchNote = (text: string) => {
+    const note = container.querySelector('textarea[aria-label="Note"]') as HTMLTextAreaElement;
+    note.focus();
+    type(note, text);
+    note.blur();
+  };
   const banner = () => container.querySelector('.banner[role="status"]')?.textContent ?? null;
   const lastSaved = async (api: ApiClient) => {
     await advance(1500);
@@ -1649,6 +1656,54 @@ describe('Copy, cut and paste of topics', () => {
     paste('- Alpha\n  - Something else');
     const saved = await lastSaved(api);
     expect(saved.root.children[1].children.map((c) => [c.text, c.note, c.children.map((d) => d.text)])).toEqual([['Alpha', undefined, ['Something else']]]);
+  });
+
+  it('a clipboard that also holds HTML was written by something else since: its text is pasted as text, even when it is the same as a copied topic’s', async () => {
+    const api = fakeApi();
+    mount(api, rich);
+    select('child00002');
+    keydown({ key: 'F2' });
+    keydown({ key: 'Escape' }, container.querySelector('textarea.inline-editor')!);
+    act(() => void dispatchNote('Private note'));
+    await press('c');
+    expect(clip).toBe('Beta');
+    // The word "Beta" copied from a page (this one's Details panel, or any other) comes with HTML.
+    select('child00001');
+    paste('Beta', '<div class="topic-title">Beta</div>');
+    const saved = await lastSaved(api);
+    const pasted = saved.root.children[0].children.at(-1)!;
+    expect([pasted.text, pasted.note]).toEqual(['Beta', undefined]);
+  });
+
+  it('a copy made any other way on the page since ends what was held: the same text from the note is pasted as text', async () => {
+    const api = fakeApi();
+    mount(api, rich);
+    select('child00002');
+    act(() => void dispatchNote('Private note'));
+    await press('c');
+    // "Beta" typed into the note, selected and copied there: text only, like the topic's own copy.
+    const note = container.querySelector('textarea[aria-label="Note"]') as HTMLTextAreaElement;
+    act(() => void note.dispatchEvent(new Event('copy', { bubbles: true, cancelable: true })));
+    select('child00001');
+    paste('Beta');
+    const saved = await lastSaved(api);
+    const pasted = saved.root.children[0].children.at(-1)!;
+    expect([pasted.text, pasted.note]).toEqual(['Beta', undefined]);
+  });
+
+  it('a copy the browser refuses leaves the copy before it as it was: the clipboard still holds that one', async () => {
+    const api = fakeApi();
+    mount(api, rich);
+    select('child00001');
+    await press('c');
+    expect(clip).toBe(ALPHA_TEXT);
+    writeText.mockRejectedValue(new Error('NotAllowedError'));
+    select('child00002');
+    await press('c');
+    expect(banner()).toContain('Not copied');
+    paste(ALPHA_TEXT);
+    const saved = await lastSaved(api);
+    expect(saved.root.children[1].children.map(bare)).toEqual([bare(rich.root.children[0])]);
   });
 
   it('pasted with nothing selected, the topics are not added and the notice says to select a topic', async () => {

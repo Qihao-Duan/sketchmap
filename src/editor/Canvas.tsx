@@ -159,6 +159,18 @@ interface SideLayer {
   ghostClass: string;
 }
 
+/**
+ * Ends a selection of text on the page. Not while a text field has the focus: its caret is a selection
+ * too, and Safari takes it away with the rest, after which the field shows the focus and takes no typing
+ * (a press on a handle of the canvas leaves the focus in the note). The keys are the field's then anyway.
+ */
+function endPageSelection() {
+  const active = document.activeElement;
+  if (active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement) return;
+  const selection = window.getSelection();
+  if (selection && !selection.isCollapsed) selection.removeAllRanges();
+}
+
 /** Opens a topic's link in a new tab, without giving that page a handle on this one. */
 function openLink(href: string) {
   if (/^https?:\/\//i.test(href)) window.open(href, '_blank', 'noopener,noreferrer');
@@ -809,7 +821,7 @@ export function Canvas({
       // on the page (a line of the Details panel) as it is when the canvas is pressed. In the editor a
       // press here ends it, as a press anywhere else on a page does: copy and cut then go to the topics
       // again, and not to text selected before.
-      onPointerDownCapture={interactive ? () => window.getSelection()?.removeAllRanges() : undefined}
+      onPointerDownCapture={interactive ? endPageSelection : undefined}
     >
       <svg
         ref={svgRef}
