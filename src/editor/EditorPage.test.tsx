@@ -1507,6 +1507,24 @@ describe('Copy, cut and paste of topics', () => {
     }
   });
 
+  it('a key held down cuts once: its repeats do not go on to cut the next topic, and the next, over what was cut first', async () => {
+    mount(fakeApi(), rich);
+    select('child00003');
+    await press('x');
+    expect(topics()).toBe(4);
+    expect(clip).toBe('One with a second line');
+    for (const key of ['x', 'c']) {
+      const held = new KeyboardEvent('keydown', { key, metaKey: true, repeat: true, bubbles: true, cancelable: true });
+      act(() => void window.dispatchEvent(held));
+      await advance(0);
+      // Still the editor's key: the browser does nothing with it either.
+      expect(held.defaultPrevented).toBe(true);
+    }
+    expect(topics()).toBe(4);
+    expect(clip).toBe('One with a second line');
+    expect(writeText).toHaveBeenCalledTimes(1);
+  });
+
   it('with several topics selected, the top-most of them go, in the order of the map', async () => {
     mount(fakeApi(), rich);
     select('child00002');

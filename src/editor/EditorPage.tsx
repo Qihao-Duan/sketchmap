@@ -469,6 +469,9 @@ export function Editor({ initial, etag, api, measureFactory = canvasMeasure, sto
       if (copies && window.getSelection()?.toString().trim()) return;
       if (!cmd) return;
       e.preventDefault();
+      // A key held down copies or cuts once. After a cut the next topic is the selected one: the repeats
+      // would cut topic after topic, each over the one before on the clipboard.
+      if (copies && e.repeat) return;
       run(cmd);
     };
     window.addEventListener('keydown', onKey);
