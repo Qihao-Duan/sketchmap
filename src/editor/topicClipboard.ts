@@ -63,14 +63,20 @@ export function forgetHeldTopics(storage?: ClipboardStorage): void {
 
 /**
  * Keeps what is held true to the clipboard while the editor is open. A copy or cut made any other way
- * on the page (text in a field, words selected in a panel) puts something else on the clipboard, so
- * nothing is held after it. And when another tab copies, what this tab holds in its own memory is out
+ * on the page (text selected in a field, words selected in a panel) puts something else on the
+ * clipboard, so nothing is held after it. And when another tab copies, what this tab holds in its own memory is out
  * of date: the storage has the newer copy, or, when that tab could not store it, nothing. Returns what
  * stops the watching.
  */
 export function watchClipboard(storage: ClipboardStorage): () => void {
   const onCopy = () => {
-    if (!isWritingClipboard()) forgetHeldTopics(storage);
+    if (isWritingClipboard()) return;
+    // A browser fires the event also when there is nothing to copy (only a caret in a field), and then
+    // leaves the clipboard as it was: what is held stays true.
+    const active = document.activeElement;
+    const inField = active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement;
+    const taken = inField ? active.selectionStart !== active.selectionEnd : !!window.getSelection()?.toString();
+    if (taken) forgetHeldTopics(storage);
   };
   const onStorage = (e: StorageEvent) => {
     if (e.key === KEY || e.key === null) inTab = null;

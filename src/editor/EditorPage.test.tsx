@@ -1683,12 +1683,32 @@ describe('Copy, cut and paste of topics', () => {
     await press('c');
     // "Beta" typed into the note, selected and copied there: text only, like the topic's own copy.
     const note = container.querySelector('textarea[aria-label="Note"]') as HTMLTextAreaElement;
+    act(() => note.focus());
+    type(note, 'Beta');
+    note.setSelectionRange(0, 4);
     act(() => void note.dispatchEvent(new Event('copy', { bubbles: true, cancelable: true })));
+    act(() => note.blur());
     select('child00001');
     paste('Beta');
     const saved = await lastSaved(api);
     const pasted = saved.root.children[0].children.at(-1)!;
     expect([pasted.text, pasted.note]).toEqual(['Beta', undefined]);
+  });
+
+  it('⌘C in a field with nothing selected there copies nothing, and the copied topic is still pasted whole', async () => {
+    const api = fakeApi();
+    mount(api, rich);
+    select('child00001');
+    await press('c');
+    select('child00002');
+    const note = container.querySelector('textarea[aria-label="Note"]') as HTMLTextAreaElement;
+    act(() => note.focus());
+    // The browser fires the event although there is nothing to copy; the clipboard stays as it was.
+    act(() => void note.dispatchEvent(new Event('copy', { bubbles: true, cancelable: true })));
+    act(() => note.blur());
+    paste(ALPHA_TEXT);
+    const saved = await lastSaved(api);
+    expect(saved.root.children[1].children.map(bare)).toEqual([bare(rich.root.children[0])]);
   });
 
   it('a copy the browser refuses leaves the copy before it as it was: the clipboard still holds that one', async () => {

@@ -174,14 +174,53 @@ describe('watchClipboard: what is held stays true to the clipboard', () => {
   });
   const topic = () => [n('a', 'Alpha', [], { note: 'A note' })];
 
-  it('a copy or a cut made any other way on the page (text in a field, words selected in the panel) ends it, in every tab', () => {
+  /** A field with the focus and, from `start` to `end`, selected text. */
+  function field(start: number, end: number) {
+    const el = document.body.appendChild(document.createElement('textarea'));
+    el.value = 'Alpha and more';
+    el.focus();
+    el.setSelectionRange(start, end);
+    return el;
+  }
+  /** Words selected on the page itself, as in a line of the Details panel. */
+  function pageWords() {
+    const el = document.body.appendChild(document.createElement('p'));
+    el.textContent = 'Alpha';
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+    return el;
+  }
+
+  it('a copy or a cut of text selected in a field ends it, in every tab', () => {
     for (const type of ['copy', 'cut']) {
       const text = holdTopics(topic(), HERE, storage);
-      const field = document.body.appendChild(document.createElement('textarea'));
-      field.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }));
-      field.remove();
+      const el = field(0, 5);
+      el.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }));
+      el.remove();
       expect(heldTopics(text, HERE, storage), type).toBeNull();
       expect(storage.getItem('sketchmap:clipboard')).toBeNull();
+    }
+  });
+
+  it('so does a copy of words selected on the page', () => {
+    const text = holdTopics(topic(), HERE, storage);
+    const el = pageWords();
+    document.dispatchEvent(new Event('copy', { bubbles: true, cancelable: true }));
+    window.getSelection()!.removeAllRanges();
+    el.remove();
+    expect(heldTopics(text, HERE, storage)).toBeNull();
+  });
+
+  it('a copy or a cut that takes nothing (only a caret in a field, nothing selected on the page) leaves the clipboard as it was, and so what is held', () => {
+    for (const type of ['copy', 'cut']) {
+      const text = holdTopics(topic(), HERE, storage);
+      const el = field(3, 3);
+      el.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }));
+      el.remove();
+      document.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }));
+      expect(heldTopics(text, HERE, storage), type).not.toBeNull();
     }
   });
 
@@ -200,7 +239,10 @@ describe('watchClipboard: what is held stays true to the clipboard', () => {
     expect(ok).toBe(true);
     expect(heldTopics(text, HERE, storage)).not.toBeNull();
     // And a copy after it is another one again.
+    const el = pageWords();
     document.dispatchEvent(new Event('copy', { bubbles: true, cancelable: true }));
+    window.getSelection()!.removeAllRanges();
+    el.remove();
     expect(heldTopics(text, HERE, storage)).toBeNull();
   });
 
@@ -222,7 +264,10 @@ describe('watchClipboard: what is held stays true to the clipboard', () => {
   it('after it is stopped, nothing is watched', () => {
     stop();
     const text = holdTopics(topic(), HERE, storage);
+    const el = pageWords();
     document.dispatchEvent(new Event('copy', { bubbles: true, cancelable: true }));
+    window.getSelection()!.removeAllRanges();
+    el.remove();
     expect(heldTopics(text, HERE, storage)).not.toBeNull();
   });
 });

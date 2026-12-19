@@ -960,6 +960,19 @@ test('a press on a topic’s bar leaves the note its caret; the same word copied
   await page.keyboard.press('ControlOrMeta+v');
   await expect(page.locator('g.topic')).toHaveCount(4);
   await expect(note).toHaveValue('abcd');
+
+  // ⌘C with nothing to copy (only a caret, in the empty note of another topic) leaves the clipboard as it
+  // was: the topic copied before is still pasted whole.
+  await page.locator('g.topic').nth(1).click();
+  await page.keyboard.press('ControlOrMeta+c');
+  await page.locator('g.topic').nth(2).click();
+  await expect(note).toHaveValue('');
+  await note.click();
+  await page.keyboard.press('ControlOrMeta+c');
+  await page.locator('g.topic').first().click();
+  await page.keyboard.press('ControlOrMeta+v');
+  await expect(page.locator('g.topic')).toHaveCount(5);
+  await expect(note).toHaveValue('abcd');
 });
 
 test('a topic copied in one map and pasted into another map, in another tab, keeps its note; its image stays behind and a notice says so', async ({ page, context }) => {
