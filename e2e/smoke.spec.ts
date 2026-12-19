@@ -895,6 +895,28 @@ test('undo and redo leave the view where it is; undoing an added topic selects t
   await page.keyboard.press('ArrowLeft');
   await expect(topic('Alpha one, a longer')).toHaveClass(/selected/);
   await expect.poll(view).not.toBe(elsewhere);
+
+  // A paste far higher than the window, then undo: everything in the view is taken away, so the topic
+  // pasted under, selected again, is brought into view. The canvas is not left empty.
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  // "Alpha one one" has two topics under it now ("Deep topic" above "Again"): go up if the lower one was reached.
+  if (!(await topic('Deep topic').getAttribute('class'))!.includes('selected')) await page.keyboard.press('ArrowUp');
+  await expect(topic('Deep topic')).toHaveClass(/selected/);
+  await page.evaluate((text) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', text);
+    const paste = new ClipboardEvent('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, 'clipboardData', { value: data }); // Firefox's constructor ignores it
+    window.dispatchEvent(paste);
+  }, Array.from({ length: 40 }, (_, i) => `- Pasted line ${i + 1}`).join('\n'));
+  await expect(page.locator('g.topic')).toHaveCount(46);
+  await settled(page);
+  await expect(topic('Deep topic')).not.toBeInViewport();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(page.locator('g.topic')).toHaveCount(6);
+  await expect(topic('Deep topic')).toHaveClass(/selected/);
+  await expect(topic('Deep topic').locator('rect.hit')).toBeInViewport({ ratio: 1 });
 });
 
 test('⌘/Ctrl C, X and V with the browser’s own clipboard: a topic is copied with its branch and its note, cut, and pasted elsewhere; kept after a reload', async ({ page }) => {
@@ -1437,6 +1459,9 @@ test('a topic with a long address is typed into a box of the topic’s width, no
 });
 
 test('a box wider than the canvas does not make the canvas jump back and forth while typing; zooming with a box open only zooms', async ({ page }) => {
+  // Some 220 keys, each followed by a look at the view: seconds on a quiet machine, but twice it ran into
+  // the time limit in WebKit while other browsers were busy on the same machine.
+  test.slow();
   await openNewMap(page);
   await page.locator('g.topic').click();
   await page.keyboard.press('Tab');

@@ -59,13 +59,19 @@ export interface EditorProps {
 export function Editor({ initial, etag, api, measureFactory = canvasMeasure, storage = browserStorage(), googleSession = false }: EditorProps) {
   const [state, send] = useReducer(editorReducer, initial, initEditor);
   /**
-   * True from an undo or a redo until the next change the user makes: the canvas then stays where it is
-   * (see where the view follows the selection, below). A save coming back is no change of the user's.
+   * Set by an undo or a redo that has a step to take, until the next change the user makes: the canvas
+   * then stays where it is (see where the view follows the selection, below). It holds the topics that
+   * were selected before the step. What is no change of the user's does not end it: a save coming back
+   * (here), an image that finishes uploading (which goes to `send` itself).
    */
-  const holdView = useRef(false);
+  const holdView = useRef<Set<string> | null>(null);
   const dispatch = useCallback((action: EditorAction) => {
-    if (action.type === 'undo' || action.type === 'redo') holdView.current = true;
-    else if (action.type !== 'serverSaved') holdView.current = false;
+    const now = stateRef.current;
+    if (action.type === 'undo' || action.type === 'redo') {
+      if ((action.type === 'undo' ? now.past : now.future).length) holdView.current = new Set(selectedIds(now));
+    } else if (action.type !== 'serverSaved') {
+      holdView.current = null;
+    }
     send(action);
   }, []);
   const factory = useRef(measureFactory);
@@ -213,8 +219,15 @@ export function Editor({ initial, etag, api, measureFactory = canvasMeasure, sto
   // Not after an undo or a redo: the user is looking at what the step changes, to see that it went back,
   // and the canvas moving under that takes it out of sight. This holds until the next change of theirs,
   // so a later re-measuring of the text (new fonts) does not move the canvas either.
+  // One case apart: the step took away every topic that was selected (an added or pasted topic undone),
+  // and the selection went back to where that step started. That topic is brought into view, once and
+  // by the least move (none when it is in view): after a large paste nothing else may be left there.
   useEffect(() => {
-    if (holdView.current) return;
+    const had = holdView.current;
+    if (had) {
+      if (state.selectedId === null || had.has(state.selectedId)) return;
+      had.add(state.selectedId);
+    }
     if (state.selectedId !== null) canvas.current?.ensureVisible(state.selectedId);
   }, [state.selectedId, layout]);
 
@@ -314,7 +327,8 @@ export function Editor({ initial, etag, api, measureFactory = canvasMeasure, sto
     const pending = pendingImages.current;
     pendingImages.current = [];
     for (const { id, image } of pending) {
-      if (findNode(stateRef.current.map.root, id)) dispatch({ type: 'setImage', id, image });
+      // To `send`: an upload that finished is no change of the user's, and leaves a held view held.
+      if (findNode(stateRef.current.map.root, id)) send({ type: 'setImage', id, image });
       else setImageError('Image not added: the topic was removed before the upload finished.');
     }
   };
@@ -342,7 +356,7 @@ export function Editor({ initial, etag, api, measureFactory = canvasMeasure, sto
       // Never blur to apply the result: a focused Note box is fine (setImage doesn't touch notes), and a
       // focused inline editor keeps the keys it's given until the edit commits or cancels.
       if (stateRef.current.editing) pendingImages.current.push({ id, image });
-      else dispatch({ type: 'setImage', id, image });
+      else send({ type: 'setImage', id, image });
     } catch (e) {
       setImageError(`Image not added: ${e instanceof Error ? e.message : String(e)}`);
     } finally {

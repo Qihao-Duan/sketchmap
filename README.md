@@ -112,7 +112,7 @@ Browsers: the editor and the embed need Chrome/Edge 123+, Firefox 120+ or Safari
   - If the browser refuses to write the clipboard, a notice says so, and a cut removes nothing.
 - **Paste from elsewhere.** An outline or list copied from XMind, Notion or a text editor, pasted anywhere outside a text field, is added under the selected topic. ⌘Z undoes it.
 - **Undo and redo** (⌘/Ctrl Z, ⇧⌘Z or Ctrl Y, or the toolbar) leave the view where it is, so you can watch the change go back. The canvas follows the selected topic again with the next thing you do.
-  - When a step takes the selected topic away (an added or pasted topic is undone), the topic you were on before that step is selected again, so Enter or Tab act there as they did. It used to be the central topic, and the view went there.
+  - When a step takes the selected topic away (an added or pasted topic is undone), the topic you were on before that step is selected again, so Enter or Tab act there as they did. It used to be the central topic, and the view went there. If that topic is out of the view (a large paste undone), the canvas moves just far enough to show it.
   - Undoing a switch of the layout (Mind map, Logic chart, Org chart) fits the map to the window again, as the switch itself does.
 - **Saving.** Changes are saved a second after you stop. If a save fails, the map is kept in this browser, the badge reads "Not saved, retrying", and the save is retried by itself with growing pauses, and straight away when the browser reports that the connection is back. If the browser blocks site data, the app still works, but it asks for the owner key on every page and keeps no local copy of unsaved changes.
 

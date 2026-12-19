@@ -1367,10 +1367,17 @@ describe('Undo and redo leave the view where it is', () => {
       ] },
     ] },
   ] } };
-  /** A canvas 600 px wide, of which the Details panel covers 296 px: only a part of the map fits. */
-  const sized = () => vi.spyOn(SVGElement.prototype, 'getBoundingClientRect').mockReturnValue({
-    x: 0, y: 0, width: 600, height: 500, top: 0, left: 0, right: 600, bottom: 500, toJSON: () => ({}),
+  /** A canvas of which the Details panel covers 296 px. At 600 px wide only a part of the map fits. */
+  const sized = (width = 600, height = 500) => vi.spyOn(SVGElement.prototype, 'getBoundingClientRect').mockReturnValue({
+    x: 0, y: 0, width, height, top: 0, left: 0, right: width, bottom: height, toJSON: () => ({}),
   } as DOMRect);
+  /** Where topic `id` is on the canvas, in px: left, top, right, bottom. */
+  const onScreen = (id: string) => {
+    const [, tx, ty, k] = /translate\(([-\d.e]+) ([-\d.e]+)\) scale\(([\d.]+)\)/.exec(view()!)!.map(Number);
+    const hit = container.querySelector(`g.topic[data-id="${id}"] rect.hit`)!;
+    const [x, y, w, h] = ['x', 'y', 'width', 'height'].map((a) => Number(hit.getAttribute(a)));
+    return [tx + k * x, ty + k * y, tx + k * (x + w), ty + k * (y + h)];
+  };
   const view = () => container.querySelector('g.world')!.getAttribute('transform');
   const selected = () => container.querySelector('g.topic.selected')?.getAttribute('data-id') ?? null;
   const select = (id: string) => {
@@ -1396,7 +1403,7 @@ describe('Undo and redo leave the view where it is', () => {
   });
 
   it('undoing an added topic leaves the view, and selects the topic it was added from instead of the central one', async () => {
-    sized();
+    sized(1400, 700);
     mount(fakeApi(), chain);
     select('child00003');
     keydown({ key: 'Enter' });
@@ -1440,6 +1447,105 @@ describe('Undo and redo leave the view where it is', () => {
     keydown({ key: 'ArrowLeft' });
     expect(selected()).toBe('child00002');
     expect(view()).not.toBe(seen);
+  });
+
+  it('the view is held until the next change the user makes: not just once, and a save coming back does not end it', async () => {
+    // A font that takes 2 s to arrive: the text is measured again then, which lays the map out anew.
+    Object.defineProperty(document, 'fonts', { configurable: true, value: { load: () => new Promise((resolve) => setTimeout(resolve, 2000)) } });
+    try {
+      sized();
+      mount(fakeApi(), chain);
+      await advance(2500);
+      // A topic with letters the map did not have, so that taking it away asks for the fonts again.
+      select('child00001');
+      keydown({ key: 'Enter' });
+      const box = container.querySelector('textarea.inline-editor') as HTMLTextAreaElement;
+      type(box, 'XYZ');
+      keydown({ key: 'Enter' }, box);
+      await advance(2500);
+      select('child00003');
+      wheel(-900);
+      const seen = view();
+      keydown({ key: 'z', metaKey: true });
+      expect(topics()).toBe(4);
+      expect(selected()).toBe('child00003');
+      expect(view()).toBe(seen);
+      // The save comes back after a second, the fonts after two: the map is laid out again, and the view stays.
+      await advance(1500);
+      expect(view()).toBe(seen);
+      await advance(1500);
+      expect(view()).toBe(seen);
+    } finally {
+      Reflect.deleteProperty(document, 'fonts');
+    }
+  });
+
+  it('when the step takes away everything that was selected, the topic selected instead is brought into view, by the least move: undoing a large paste does not leave an empty canvas', async () => {
+    // A font that takes 2 s to arrive, so that the map is laid out once more some time after the undo.
+    Object.defineProperty(document, 'fonts', { configurable: true, value: { load: () => new Promise((resolve) => setTimeout(resolve, 2000)) } });
+    try {
+      sized(1400, 500);
+      mount(fakeApi(), chain);
+      await advance(2500);
+      select('child00003');
+      paste(Array.from({ length: 40 }, (_, i) => `- Line ${i + 1}`).join('\n'));
+      expect(topics()).toBe(44);
+      await advance(2500);
+      // The view went to the first pasted topic, at the top of a block far higher than the canvas.
+      const pasted = view();
+      keydown({ key: 'z', metaKey: true });
+      expect(topics()).toBe(4);
+      expect(selected()).toBe('child00003');
+      expect(view()).not.toBe(pasted);
+      const [left, top, right, bottom] = onScreen('child00003');
+      expect(left).toBeGreaterThanOrEqual(0);
+      expect(top).toBeGreaterThanOrEqual(0);
+      expect(right).toBeLessThanOrEqual(1400 - 296);
+      expect(bottom).toBeLessThanOrEqual(500);
+      // Once: from there on the view is held, like after any undo. A look somewhere else is not undone
+      // when the map is laid out again (the fonts for the text that is left arrive).
+      wheel(-900);
+      const away = view();
+      await advance(2500);
+      expect(view()).toBe(away);
+      keydown({ key: 'z', metaKey: true, shiftKey: true });
+      expect(topics()).toBe(44);
+      expect(view()).toBe(away);
+    } finally {
+      Reflect.deleteProperty(document, 'fonts');
+    }
+  });
+
+  it('an image that finishes uploading after an undo is no change of the user’s: the view stays', async () => {
+    const { uploadImage, releases } = deferredUploads();
+    sized();
+    mount(fakeApi({ uploadImage }), chain);
+    select('child00003');
+    await click('Key');
+    await chooseImage(new File(['x'], 'photo.png', { type: 'image/png' }));
+    wheel(-900);
+    const seen = view();
+    keydown({ key: 'z', metaKey: true });
+    expect(view()).toBe(seen);
+    await act(async () => {
+      releases[0]();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(container.querySelector('image.topic-image')).not.toBeNull();
+    expect(view()).toBe(seen);
+  });
+
+  it('an undo with nothing to undo holds nothing: the next change still brings the selected topic into view', async () => {
+    sized();
+    mount(fakeApi(), chain);
+    select('child00003');
+    wheel(-900);
+    const away = view();
+    keydown({ key: 'z', metaKey: true });
+    keydown({ key: 'z', metaKey: true, shiftKey: true });
+    expect(view()).toBe(away);
+    await click('Key');
+    expect(view()).not.toBe(away);
   });
 
   it('any other change still brings the selected topic into view: only undo and redo hold the view', async () => {
