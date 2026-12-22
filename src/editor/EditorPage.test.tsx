@@ -2826,6 +2826,15 @@ describe('A map changed elsewhere, by an AI app say', () => {
     expect(api.getMap).not.toHaveBeenCalled();
   });
 
+  it('waits while a dialog is open, also with the cursor in none of its fields', async () => {
+    const api = serving();
+    mount(api, alpha);
+    await click('Outline');
+    act(() => (document.activeElement as HTMLElement).blur());
+    await comeBack();
+    expect([container.querySelector('[role="dialog"]') !== null, vi.mocked(api.getMap).mock.calls.length]).toEqual([true, 0]);
+  });
+
   it('says nothing when it cannot be fetched', async () => {
     const api = fakeApi({ getMap: vi.fn(async () => { throw new ApiError(0, 'offline'); }) });
     mount(api, alpha);
