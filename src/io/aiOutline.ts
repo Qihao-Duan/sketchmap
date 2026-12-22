@@ -32,6 +32,9 @@ const TAG = /\s*\{(key|highlight|aside|folded)\}$/;
 const REMARK = /\s*\{(image|note|\d+ more topics? inside)\}$/;
 const SHORTENED = /… \(note shortened, \d+ more characters\)\s*$/;
 const ID = /^\[#([A-Za-z0-9_-]{1,64})\](?:\s+|$)/;
+/** A task's checkbox, open or done. */
+const CHECKBOX = /^\[([ xX])\]\s+/;
+const DONE = '✅';
 const LITERAL = /^\{text:("(?:[^"\\]|\\.)*")\}$/s;
 
 type Notes = 'full' | 'short' | 'none';
@@ -48,14 +51,24 @@ interface Body extends Pick<MapNode, 'text' | 'priority' | 'emoji' | 'emphasis'>
   folded: boolean;
 }
 
-/** Whether `[#id]` before a text is a topic's id: one of the map's, or one that looks made (`newNodeId`), not a "[#123]" or "[#background]" of the text's own. */
-const isId = (id: string, known: ReadonlySet<string>) => known.has(id) || (id.length === 10 && !/^([a-z]+|\d+)$/.test(id));
+const AS_TEXT = 'If it belongs to the text itself, write the text as {text:"…"}, a JSON string.';
+const ID_LENGTH = newNodeId().length;
 
-/** Reads what stands after the bullet of a topic's line. */
-function readBody(raw: string, known: ReadonlySet<string>): Body {
+/**
+ * Reads what stands after the bullet of a topic's line. `done`: a ticked checkbox stood before it.
+ * `[#…]` at the start is an id when the map has it. Another one of an id's length may be the id of a topic
+ * elsewhere or a word of the text ("[#Discussion]"): that is refused, not guessed. The rest is text ("[#123]").
+ */
+function readBody(raw: string, known: ReadonlySet<string>, done = false): Body {
   let body = raw.trim();
   const id = ID.exec(body);
-  if (id && isId(id[1], known)) body = body.slice(id[0].length);
+  if (id && known.has(id[1])) body = body.slice(id[0].length);
+  else if (id && id[1].length === ID_LENGTH) throw new OutlineError(`"[#${id[1]}]" is not the id of a topic of this map. Leave ids out when writing topics: new ones get their own. ${AS_TEXT}`);
+  const box = CHECKBOX.exec(body);
+  if (box) {
+    body = body.slice(box[0].length);
+    if (box[1] !== ' ') done = true;
+  }
   const tags = new Set<string>();
   for (let m = TAG.exec(body); m; m = TAG.exec(body)) {
     tags.add(m[1]);
@@ -64,12 +77,16 @@ function readBody(raw: string, known: ReadonlySet<string>): Body {
   const remark = REMARK.exec(body);
   if (remark) {
     throw new OutlineError(
-      remark[1] === 'image' ? 'A picture cannot be written: leave out {image}. To move a topic with its picture, use move_topics.'
-      : `"${remark[0].trim()}" marks something a reading left out. Read that topic in full first, then write all of it.`,
+      remark[1] === 'image' ? `A picture cannot be written: leave out {image}. To move a topic with its picture, use move_topics. ${AS_TEXT}`
+      : `"${remark[0].trim()}" marks something a reading left out. Read that topic in full first, then write all of it. ${AS_TEXT}`,
     );
   }
   const { text, ...signs } = readDecorations(body);
   for (const e of ['key', 'highlight', 'aside'] as const) if (tags.has(e)) signs.emphasis = e;
+  if (done) {
+    if (signs.emoji && signs.emoji !== DONE) throw new OutlineError(`A topic has one marker: ${signs.emoji}, or ${DONE} for the ticked checkbox, not both.`);
+    signs.emoji = DONE;
+  }
   const rest = { ...signs, folded: tags.has('folded'), dressed: body !== raw.trim() || Object.keys(signs).length > 0 };
   const literal = LITERAL.exec(text);
   if (literal) {
@@ -92,7 +109,8 @@ function signsAndText(n: MapNode): string {
   try {
     const back = readBody(plain, new Set());
     const same = back.text === n.text && back.priority === n.priority && back.emoji === n.emoji && back.emphasis === n.emphasis && !back.folded;
-    if (same && !LINE_BREAK.test(plain)) return plain;
+    // A text that starts like an id is an id to a map that has it, once the topic's own id is left out.
+    if (same && !LINE_BREAK.test(plain) && !ID.test(plain)) return plain;
   } catch {
     // it holds a tag of ours
   }
@@ -101,7 +119,7 @@ function signsAndText(n: MapNode): string {
 
 function line(n: MapNode, notes: Notes, hidden: number): string {
   const parts = [`[#${n.id}]`, signsAndText(n)];
-  if (n.collapsed) parts.push('{folded}');
+  if (n.collapsed && n.children.length) parts.push('{folded}');
   if (n.image) parts.push('{image}');
   if (n.note && notes === 'none') parts.push('{note}');
   if (hidden) parts.push(more(hidden));
@@ -113,6 +131,8 @@ function noteText(note: string, notes: Notes): string {
   const start = note.slice(0, SHORT_NOTE).replace(/[\uD800-\uDBFF]$/, ''); // not half an emoji
   return `${start}… (note shortened, ${note.length - start.length} more characters)`;
 }
+
+const NO_TEXT = (what: string) => `The ${what} has no text. If a sign is the text itself, write it as {text:"…"}, a JSON string.`;
 
 /** The text of a note an AI wrote. A shortened one copied from a reading is refused: the rest would be lost. */
 export function readNote(note: string): string {
@@ -126,14 +146,14 @@ export function readNote(note: string): string {
  */
 export function readTopicText(raw: string): string {
   const body = readBody(raw, new Set());
-  if (body.dressed) throw new OutlineError('The text holds an id, a sign or a tag. Give the text alone, and use priority, marker, importance and folded for the rest. If they belong to the text itself, write it as {text:"…"}, a JSON string.');
+  if (body.dressed) throw new OutlineError(`The text holds an id, a sign or a tag. Give the text alone, and use priority, marker, importance and folded for the rest. ${AS_TEXT}`);
   return body.text;
 }
 
 /** The central topic of a new map: its text and signs, written as in an outline. */
 export function readTitle(raw: string): MapNode {
   const { text, folded: _folded, dressed: _dressed, ...signs } = readBody(raw, new Set());
-  if (!text.trim()) throw new OutlineError('The title has no text.');
+  if (!text.trim()) throw new OutlineError(NO_TEXT('title'));
   return { id: newNodeId(), text, children: [], ...signs };
 }
 
@@ -193,9 +213,13 @@ export function toAiOutline(root: MapNode, opts: { depth?: number; notes?: Notes
  */
 export function parseAiOutline(text: string, known: ReadonlySet<string> = new Set()): MapNode[] {
   const quoted: Array<{ line: number; text: string }> = [];
+  const done = new Set<number>(); // lines with a ticked checkbox, which `outlineItems` takes off
   const lines = text.split(LINE_BREAK).map((raw, i) => {
     const quote = /^\s*>\s?(.*)$/s.exec(raw);
-    if (!quote) return raw.replace(/^(\s*(?:[-*+•]|\d+[.)])\s+)\[[xX]\]\s+/, '$1✅ '); // a task that is done
+    if (!quote) {
+      if (/^\s*(?:[-*+•]|\d+[.)])\s+\[[xX]\]\s+/.test(raw)) done.add(i);
+      return raw;
+    }
     quoted.push({ line: i, text: quote[1] });
     return '';
   });
@@ -217,9 +241,9 @@ export function parseAiOutline(text: string, known: ReadonlySet<string> = new Se
   const make = (item: OutlineItem): MapNode => {
     const wrong = (why: string) => new OutlineError(`Line ${item.line + 1}: ${why}`);
     try {
-      const { text: words, folded: fold, dressed: _dressed, ...signs } = readBody(item.text, known);
-      if (!words.trim()) throw new OutlineError('the topic has no text.');
-      if (words.length > MAX_TEXT) throw new OutlineError(`the topic has ${words.length} characters; a topic may have ${MAX_TEXT}. Put long text in its note ("> " lines).`);
+      const { text: words, folded: fold, dressed: _dressed, ...signs } = readBody(item.text, known, done.has(item.line));
+      if (!words.trim()) throw new OutlineError(NO_TEXT('topic'));
+      if (words.length > MAX_TEXT) throw new OutlineError(`The topic has ${words.length} characters; a topic may have ${MAX_TEXT}. Put long text in its note ("> " lines).`);
       const node: MapNode = { id: newNodeId(), text: words, children: [], ...signs };
       const note = readNote(notes.get(item.line)?.join('\n') ?? '');
       if (note) node.note = note;
@@ -232,7 +256,7 @@ export function parseAiOutline(text: string, known: ReadonlySet<string> = new Se
   const holder: MapNode = { id: '', text: '', children: [] };
   hangItems(holder, items.map((i) => ({ ...i, depth: i.depth + 1 })), make);
   for (const { node, line: at } of folded) {
-    if (!node.children.length) throw new OutlineError(`Line ${at + 1}: {folded} is for a topic with subtopics. If it belongs to the text, write the text as {text:"…"}, a JSON string.`);
+    if (!node.children.length) throw new OutlineError(`Line ${at + 1}: {folded} is for a topic with subtopics. ${AS_TEXT}`);
     node.collapsed = true;
   }
   return holder.children;

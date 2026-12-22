@@ -379,6 +379,16 @@ describe('the connector: a save of yours at the same moment', () => {
     }
   });
 
+  it('leaves nothing behind when the map is deleted during the last try', async () => {
+    const id = await sample();
+    let tries = 0;
+    const save = saveByHand(id, 'by hand');
+    const before = async () => void (++tries < 4 ? await save() : await owner(`/api/maps/${id}`, { method: 'DELETE' }));
+    await fails('add_topics', { map_id: id, target_id: 'b', outline: '- x' }, racing(id, 99, before, 'backups/'));
+    expect([tries, (await send(`/api/maps/${id}`)).status]).toEqual([4, 404]);
+    expect((await E.MAPS.list({ prefix: `backups/${id}/` })).objects).toEqual([]);
+  });
+
   it('leaves nothing behind when it changes the map while that is being deleted', async () => {
     const id = await sample();
     const MAPS = new Proxy(E.MAPS, {

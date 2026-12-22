@@ -176,11 +176,13 @@ export function Editor({ initial, etag, api, measureFactory = canvasMeasure, sto
   // A map changed elsewhere is shown now: the next change is saved on that version. Decided here, once it is
   // shown, and before the autosave below: a change of the user's can arrive at the same moment (an image that
   // finishes uploading). If that came first, the map was not taken over, and the save finds out and asks.
-  const arriving = useRef<Saved | null>(null);
+  const arriving = useRef<{ saved: Saved; news: boolean } | null>(null);
   useEffect(() => {
-    const saved = arriving.current;
+    const now = arriving.current;
     arriving.current = null;
-    if (saved && state.takenOver === saved.map) saver.rebase(saved.etag);
+    if (!now || state.takenOver !== now.saved.map) return;
+    saver.rebase(now.saved.etag);
+    if (now.news) setNotice(CHANGED_ELSEWHERE);
   }, [state.takenOver, state.revision, saver]);
 
   // Autosave every user change (server echoes don't bump `revision`).
@@ -224,12 +226,13 @@ export function Editor({ initial, etag, api, measureFactory = canvasMeasure, sto
       watchOutsideChanges({
         fetch: () => api.getMap(initial.id),
         shownEtag: () => saver.currentEtag,
-        free: () => saver.idle && !stateRef.current.editing && !modalRef.current,
+        // The saver hears of a change only in the effect above, a moment after it is on screen.
+        free: () => saver.idle && lastRevision.current === stateRef.current.revision && !stateRef.current.editing && !modalRef.current,
         takeOver: (saved) => {
           const { map, revision } = stateRef.current;
-          arriving.current = saved;
+          const news = JSON.stringify([map.layout, map.root]) !== JSON.stringify([saved.map.layout, saved.map.root]);
+          arriving.current = { saved, news };
           dispatch({ type: 'takeOver', map: saved.map, revision });
-          if (JSON.stringify([map.layout, map.root]) !== JSON.stringify([saved.map.layout, saved.map.root])) setNotice(CHANGED_ELSEWHERE);
         },
       }),
     [api, initial.id, saver, dispatch],

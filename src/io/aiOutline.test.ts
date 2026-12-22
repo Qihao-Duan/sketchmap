@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MapNode } from '../shared/types';
-import { AI_OUTLINE_MAX, OutlineError, parseAiOutline, readTopicText, toAiOutline } from './aiOutline';
+import { AI_OUTLINE_MAX, OutlineError, parseAiOutline, readTitle, readTopicText, toAiOutline } from './aiOutline';
 
 const n = (id: string, text: string, children: MapNode[] = [], more: Partial<MapNode> = {}): MapNode => ({ id, text, children, ...more });
 /** A tree without its ids, for comparing what a round trip kept. */
@@ -138,14 +138,40 @@ describe('parseAiOutline', () => {
     expect([back.children[0].note, back.children[0].children.length, back.children[1].note]).toEqual([`${note}x`, 1, 'one\ntwo\nthree']);
   });
 
-  it('takes off an id only when it is one: of the map, or made like one', () => {
+  it('takes off the ids of the map, refuses one it does not know, and leaves any other text alone', () => {
     const texts = (outline: string, known?: Set<string>) => parseAiOutline(outline, known).map((x) => x.text);
-    expect(texts('- [#123] Fix login\n- [#background] Blue\n- [#1234567890] Order\n- [#k3Jd82lsQp] Copied')).toEqual(['[#123] Fix login', '[#background] Blue', '[#1234567890] Order', 'Copied']);
+    expect(texts('- [#123] Fix login\n- [#bug] Blue\n- [#k3Jd82lsQp] Copied', new Set(['k3Jd82lsQp']))).toEqual(['[#123] Fix login', '[#bug] Blue', 'Copied']);
     expect(texts('- [#123] Fix login', new Set(['123']))).toEqual(['Fix login']);
+    // An id of another map, and a word or a number just as long, look the same: neither is cut or kept on a guess.
+    for (const start of ['[#k3Jd82lsQp]', '[#hfnmjjdedw]', '[#Discussion]', '[#1234567890]', '[#2026-12-22]']) {
+      expect(() => texts(`- a\n- ${start} part`), start).toThrow(/Line 2: .*\{text:/);
+      expect(texts(`- {text:"${start} part"}`)).toEqual([`${start} part`]);
+    }
   });
 
-  it('makes a done checkbox a ✅', () => {
+  it('makes a done checkbox a ✅, and still reads the id and the signs after it', () => {
     expect(parseAiOutline('- [x] done\n- [ ] open').map(bare)).toEqual([{ text: 'done', emoji: '✅', children: [] }, { text: 'open', children: [] }]);
+    expect(parseAiOutline('- [x] [#k3Jd82lsQp] 🔴 **task**\n- [#k3Jd82lsQp] [X] task\n- [x] ✅ task', new Set(['k3Jd82lsQp'])).map(bare)).toEqual([
+      { text: 'task', emoji: '✅', priority: 1, emphasis: 'key', children: [] }, { text: 'task', emoji: '✅', children: [] }, { text: 'task', emoji: '✅', children: [] },
+    ]);
+    expect(() => parseAiOutline('- [x] ⭐ task')).toThrow(/one marker/);
+  });
+
+  it('gives texts back unchanged also when the ids are left out, as an AI is told to do', () => {
+    const root = n('r', 'R', ['[ ] buy milk', '[x] buy milk', '[x]', '[ ]', '- dash', '1. one', '# head', '> quote', '[#123] Fix', '[#k3Jd82lsQp] x'].map((text, i) => n(`t${i}`, text)));
+    const [back] = parseAiOutline(toAiOutline(root).text.replace(/^( *- )\[#\w+\] /gm, '$1'), new Set(['123', 'k3Jd82lsQp']));
+    expect(back.children.map((c) => [c.text, c.emoji])).toEqual(root.children.map((c) => [c.text, undefined]));
+  });
+
+  it('shows {folded} only where there is something to fold, so that it can be written back', () => {
+    const leaf = n('a', 'A', [], { collapsed: true });
+    expect(toAiOutline(leaf).text).toBe('- [#a] A');
+    expect(toAiOutline(n('a', 'A', [n('b', 'B')], { collapsed: true })).text).toContain('A {folded}');
+  });
+
+  it('names the way to write a text that looks like a sign or a tag', () => {
+    for (const outline of ['- Footnote {note}', '- Layer {image}', '- A {folded}', '- ⭐', '- ✅', '- [#Discussion] part']) expect(() => parseAiOutline(outline), outline).toThrow(/\{text:"…"\}/);
+    expect(() => readTitle('⭐')).toThrow(/\{text:"…"\}/);
   });
 
   it('refuses what it would otherwise lose: a copied part of a shortened reading, a picture, a fold of nothing, too many levels', () => {
@@ -166,6 +192,6 @@ describe('readTopicText', () => {
     expect(readTopicText('')).toBe('');
   });
   it('refuses signs and tags, which have properties of their own', () => {
-    for (const text of ['🔴 Alpha', '⭐ Alpha', '**Alpha**', 'Alpha {highlight}', '[#k3Jd82lsQp] Alpha', 'Alpha {folded}']) expect(() => readTopicText(text), text).toThrow(OutlineError);
+    for (const text of ['🔴 Alpha', '⭐ Alpha', '**Alpha**', 'Alpha {highlight}', '[#k3Jd82lsQp] Alpha', '[x] Alpha', 'Alpha {folded}']) expect(() => readTopicText(text), text).toThrow(OutlineError);
   });
 });

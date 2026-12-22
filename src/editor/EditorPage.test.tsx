@@ -2783,6 +2783,7 @@ describe('A map changed elsewhere, by an AI app say', () => {
     await advance(1000);
     const [saved, etag] = vi.mocked(api.saveMap).mock.calls[0];
     expect([!!saved.root.image, etag === '"theirs"']).toEqual([true, saved.root.children.length === 2]);
+    expect(notice()).toBe(shown().includes('ai00000001')); // never says a map is shown that is not
   });
 
   it('does not move the view, even when it takes the selected topic away or folds it in', async () => {
