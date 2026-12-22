@@ -2832,7 +2832,7 @@ describe('A map changed elsewhere, by an AI app say', () => {
     await click('Outline');
     act(() => (document.activeElement as HTMLElement).blur());
     await comeBack();
-    expect([container.querySelector('[role="dialog"]') !== null, vi.mocked(api.getMap).mock.calls.length]).toEqual([true, 0]);
+    expect([container.querySelector('[aria-label="Markdown outline"]') !== null, vi.mocked(api.getMap).mock.calls.length]).toEqual([true, 0]);
   });
 
   it('says nothing when it cannot be fetched', async () => {
