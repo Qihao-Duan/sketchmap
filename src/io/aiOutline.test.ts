@@ -163,6 +163,24 @@ describe('parseAiOutline', () => {
     expect(back.children.map((c) => [c.text, c.emoji])).toEqual(root.children.map((c) => [c.text, undefined]));
   });
 
+  it('gives a folded topic back whose whole text is a checkbox', () => {
+    const root = n('r', 'R', [n('a', '[x]', [n('b', '[ ]', [n('c', 'C')], { collapsed: true })], { collapsed: true })]);
+    expect(bare(parseAiOutline(toAiOutline(root).text, ids(root))[0])).toEqual(bare(root));
+  });
+
+  it('keeps an open checkbox in a title and in a text given on its own', () => {
+    expect([readTitle('[ ] Buy milk').text, readTopicText('[ ] Buy milk')]).toEqual(['[ ] Buy milk', '[ ] Buy milk']);
+    expect(readTitle('[x] Buy milk')).toMatchObject({ text: 'Buy milk', emoji: '✅' });
+    expect(parseAiOutline('- [#k3Jd82lsQp] [ ] open', new Set(['k3Jd82lsQp']))[0].text).toBe('open');
+  });
+
+  it('claims nothing about an id it cannot know', () => {
+    for (const read of [() => readTitle('[#k3Jd82lsQp] A'), () => readTopicText('[#k3Jd82lsQp] A'), () => parseAiOutline('- [#k3Jd82lsQp] A')]) {
+      expect(read).toThrow(/looks like the id of a topic/);
+      expect(read).not.toThrow(/is not the id/);
+    }
+  });
+
   it('shows {folded} only where there is something to fold, so that it can be written back', () => {
     const leaf = n('a', 'A', [], { collapsed: true });
     expect(toAiOutline(leaf).text).toBe('- [#a] A');

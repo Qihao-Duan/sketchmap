@@ -35,6 +35,8 @@ const ID = /^\[#([A-Za-z0-9_-]{1,64})\](?:\s+|$)/;
 /** A task's checkbox, open or done. */
 const CHECKBOX = /^\[([ xX])\]\s+/;
 const DONE = '✅';
+/** A text that starts like an id or a checkbox. */
+const LIKE_START = /^\[(?:#[A-Za-z0-9_-]{1,64}|[ xX])\](?:\s|$)/;
 const LITERAL = /^\{text:("(?:[^"\\]|\\.)*")\}$/s;
 
 type Notes = 'full' | 'short' | 'none';
@@ -57,14 +59,16 @@ const AS_TEXT = 'If it belongs to the text itself, write the text as {text:"…"
  * Reads what stands after the bullet of a topic's line. `done`: a ticked checkbox stood before it.
  * `[#…]` at the start is an id when the map has it. Another one of an id's length may be the id of a topic
  * elsewhere or a word of the text ("[#Discussion]"): that is refused, not guessed. The rest is text ("[#123]").
+ * An open checkbox says nothing: it goes with the id before it, and is text where there is none.
  */
 function readBody(raw: string, known: ReadonlySet<string>, done = false): Body {
   let body = raw.trim();
   const id = ID.exec(body);
-  if (id && known.has(id[1])) body = body.slice(id[0].length);
-  else if (id && id[1].length === NODE_ID_LENGTH) throw new OutlineError(`"[#${id[1]}]" is not the id of a topic of this map. Leave ids out when writing topics: new ones get their own. ${AS_TEXT}`);
+  const own = !!id && known.has(id[1]);
+  if (own) body = body.slice(id[0].length);
+  else if (id && id[1].length === NODE_ID_LENGTH) throw new OutlineError(`"[#${id[1]}]" looks like the id of a topic. Leave ids out here: new topics get their own. ${AS_TEXT}`);
   const box = CHECKBOX.exec(body);
-  if (box) {
+  if (box && (own || box[1] !== ' ')) {
     body = body.slice(box[0].length);
     if (box[1] !== ' ') done = true;
   }
@@ -108,8 +112,8 @@ function signsAndText(n: MapNode): string {
   try {
     const back = readBody(plain, new Set());
     const same = back.text === n.text && back.priority === n.priority && back.emoji === n.emoji && back.emphasis === n.emphasis && !back.folded;
-    // A text that starts like an id is an id to a map that has it, once the topic's own id is left out.
-    if (same && !LINE_BREAK.test(plain) && !ID.test(plain)) return plain;
+    // One that starts like an id or a checkbox would be taken for it once the topic's own id is left out.
+    if (same && !LINE_BREAK.test(plain) && !LIKE_START.test(plain)) return plain;
   } catch {
     // it holds a tag of ours
   }
