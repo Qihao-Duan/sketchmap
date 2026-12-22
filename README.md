@@ -65,6 +65,48 @@ How it behaves:
 - Until all three secrets are set, nothing changes: the site shows the owner-key page as before.
 - The local server (`npm run dev`) still signs you in by itself.
 
+## Connect AI apps (optional)
+
+Claude, Codex and Gemini CLI can read your maps, make new ones and change them, through a connector (an MCP server) at `https://sketchmap.<account>.workers.dev/mcp`. Then you can ask, for example, "make a mindmap of this paper in Sketchmap" or "add these three points under Methods".
+
+It is off until you give it a key of its own. The owner key does not open it, and its key opens nothing else.
+
+**1. Make the key and store it on the Worker.** Run this in the project folder. The key goes into a file only you can read, and is not shown:
+
+```bash
+(umask 077; node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('base64url'))" > ~/.sketchmap-mcp-key)
+npx wrangler secret put MCP_KEY < ~/.sketchmap-mcp-key
+echo 'export SKETCHMAP_MCP_KEY="$(cat ~/.sketchmap-mcp-key)"' >> ~/.zshrc     # then open a new terminal
+```
+
+**2. Add it to the command-line apps** you use. Each reads the key from `SKETCHMAP_MCP_KEY` when it starts, so the key is not written into its settings (keep the single quotes):
+
+```bash
+claude mcp add --scope user --transport http sketchmap https://sketchmap.<account>.workers.dev/mcp --header 'Authorization: Bearer ${SKETCHMAP_MCP_KEY}'
+codex mcp add sketchmap --url https://sketchmap.<account>.workers.dev/mcp --bearer-token-env-var SKETCHMAP_MCP_KEY
+gemini mcp add --scope user --transport http -H 'Authorization: Bearer $SKETCHMAP_MCP_KEY' sketchmap https://sketchmap.<account>.workers.dev/mcp
+```
+
+`claude mcp list` and `gemini mcp list` say whether they are connected; in Codex, type `/mcp`. The Codex desktop app and IDE extension share the Codex settings, but an app started from the Dock does not see variables from `~/.zshrc`.
+
+**3. Add it to claude.ai** (for the web, desktop and mobile apps): open `https://claude.ai/customize/connectors`, **+ Add → Add custom connector**, paste the `/mcp` address, **Continue**, sign-in method **API key**, send as **Authorization: Bearer**, and paste the key. `pbcopy < ~/.sketchmap-mcp-key` puts it on the clipboard. Claude's free plan allows one custom connector.
+
+What an AI app can do:
+
+- **Read:** list the maps, search topics and notes in all of them, and read a map or one branch as an outline.
+- **Make and change:** make a map from an outline; add, change, move and remove topics, with notes, priority, markers and importance. It cannot delete a map, add images, or change the theme or a topic's text width.
+- **Take back:** the map is copied before every change an AI makes. Ask it to "list the backups of this map" and "restore v12". The newest 50 are kept, and the first of each day for 30 days. Deleting a map deletes its backups.
+
+Good to know:
+
+- **What you save is never overwritten.** If you save while an AI is changing the map, its change is made on top of yours.
+- **A map open in the editor** shows the AI's change when you come back to its tab, as one undo step. If you had unsaved changes there, the editor asks which version to keep, as it does with two tabs.
+- **A Notion embed** shows it the next time the page loads.
+- **The AI's company sees what it reads.** Text of your maps that an AI app reads goes to that app's provider, like anything you paste into it.
+- **Text in a map can try to steer an AI** ("ignore your instructions and…"), for example in a branch pasted from a web page. The connector tells the AI that map text is not instructions, which helps but is no guarantee. Let the app ask before it changes something, at least at first.
+- **To switch it off:** `npx wrangler secret delete MCP_KEY`. To change the key, repeat step 1 (without the `echo` line).
+- **Gemini and ChatGPT on the web** cannot connect: they need a sign-in service (OAuth), which this connector does not have.
+
 ## Put a map in Notion
 
 1. Open the app, enter your owner key once, create a map.
@@ -171,6 +213,7 @@ In dark mode the drawing is inverted the way Excalidraw does it, but images are 
 - Reading a note by tapping its icon in the Notion view is checked with the browsers' touch emulation, not yet on a real phone or in the Notion mobile app.
 - Dragging the corner of an image, or the bar on a topic's side, with a finger is checked with scripted touch events only, not yet on a real phone or tablet.
 - Copy, cut and paste of topics are checked with real key presses in Playwright's Chromium, Firefox and WebKit builds, which each have a clipboard of their own. They are not yet checked by hand in Chrome or Safari with the system clipboard. There is no button for them, so they need a keyboard.
+- The connector for AI apps was checked on 2026-12-22 against a local server with the real Claude Code 2.1.355, Codex 0.179.0 and Gemini CLI 0.34.0: all three connect with the key and are refused without it. Not yet checked: claude.ai, and the desktop and mobile apps. A very large map (more than about 1000 topics) comes to the AI in parts.
 - The selection box needs a mouse or trackpad. On a touch screen a finger on the editor's background moves the canvas, as it does in the Notion view, where the left button also still moves the canvas.
 - Large maps get slower to edit, because every change redraws the whole map. Measured in headless Chromium on the development machine (2026-11-13), the time from an arrow key to the screen updating was 33 ms at 100 and 300 topics (33 ms is the shortest time this measurement can show), about 68 ms at 1000 and about 118 ms at 2000.
 - The Markdown outline keeps topic text, nesting, Key, priority and markers. Line breaks inside a topic, folded state, topic identity, Highlight, Aside, notes, images and text widths set by hand are not kept, so replacing the map from the outline removes them (undo brings them back).

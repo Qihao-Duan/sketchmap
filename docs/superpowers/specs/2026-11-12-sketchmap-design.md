@@ -85,6 +85,19 @@ Asked for so that a new machine needs no key. It is for the owner's own Google a
 - **Security review, accepted and documented:** (1) the owner is matched by email, not by Google's account id, so a non-Gmail address that changes hands would get in; the README says to prefer a Gmail address. (2) Sign-out clears the cookie in the browser but cannot revoke a copy; sessions are stateless, ended only by expiry, removal from the list, or a new `OWNER_KEY`. (3) Each request to the callback with a fresh sign-in cookie costs one call to Google's token endpoint; anyone can cause such calls, as with any OAuth client. A per-session revocation list or a stored account id would need server state (a KV or R2 record); not built while one person uses the site.
 - **Not built:** sign-up for other people, per-account map lists, and sign-in on the local dev server over plain http in Safari (which takes no Secure cookie there; local development uses the key).
 
+### Connector for AI apps (added 2026-12-22, asked for by the user)
+
+A Model Context Protocol server at `/mcp`, for Claude (Code and claude.ai), Codex and Gemini CLI. The user chose these apps, and that an AI may read, create and edit.
+
+- **Access:** a secret of its own, `MCP_KEY`, sent as `Authorization: Bearer` or `X-Api-Key` and compared in constant time. Not set, shorter than 32 characters, or equal to `OWNER_KEY`: `/mcp` answers 404. The owner key is refused there, and this key is refused by `/api/*`. No OAuth: that would take a sign-in service and storage for its grants, and only the Gemini and ChatGPT web apps need it (Google's help page limits those to the US; OpenAI lists full support for Business, Enterprise and Edu).
+- **`/.well-known/*` answers 404.** Clients look there for a sign-in service, and any unknown address gets the app's page.
+- **Library:** `@modelcontextprotocol/server`, one server object per request, no session, no storage. It speaks the 2025 protocol versions and 2026-07-28.
+- **Tools:** `list_maps`, `search_maps`, `read_map`, `list_backups` (read-only); `create_map`, `add_topics` (additive); `update_topics`, `move_topics`, `remove_topics`, `restore_backup` (marked destructive, so that apps ask). No tool deletes a map.
+- **Outline** (`src/io/aiOutline.ts`): the Outline panel's bullets, plus `[#id]` before each topic, its note as `> ` lines, tags for what has no sign (`{highlight}`, `{aside}`, `{folded}`), and `<br>` for a line break. What is read can be written back. An answer stays under 60 000 characters (Claude Code takes 25 000 tokens): long notes are shortened first, then deep levels left out, and the answer says so. Writing cuts nothing: a text over the limit is an error.
+- **A change** reads the map, edits it with the editor's own tree functions, checks it against the schema, keeps a backup, and writes with `onlyIf` on the version it read. When someone saved in between, it starts again from that save, up to 4 times. A change with one wrong part is refused whole.
+- **Backups:** `backups/<map id>/v<version>`, the map exactly as stored, from before each AI change (the editor's saves make none). Kept: the newest 50, and for 30 days the first of each day, which is the map from before that day's AI session. Restoring is a change like any other, with its own backup. Deleting the map deletes them.
+- **An open editor** looks for a newer stored map when its page is shown or focused, and takes it over as one undo step, without moving the view. Not while anything is unsaved (the save then gets the 409 dialog), a topic or text field is being typed in, a dialog is open or a pointer is down.
+
 ## 3. Data model
 
 ```ts
@@ -333,8 +346,9 @@ One Worker with static assets serves the built app and `/api/*` on the same orig
 | `POST /api/maps` | owner | Create a map, returns it |
 | `GET /api/maps/:id` | none | Read a map (JSON) |
 | `PUT /api/maps/:id` | owner | Save. Body: the map. Header `If-Match: <etag>` → `409` if someone else saved first. |
-| `DELETE /api/maps/:id` | owner | Delete the map and its images |
+| `DELETE /api/maps/:id` | owner | Delete the map, its images and its backups |
 | `POST /api/maps/:id/images` | owner | Upload one image (png/jpeg/webp/gif, ≤ 5 MB), returns `{ key }` |
+| `POST /mcp` | connector key | The connector for AI apps (section 2) |
 | `GET /img/:key` | none | Serve the image. Headers: `Cache-Control: public, max-age=31536000, immutable` and `X-Content-Type-Options: nosniff` |
 
 - **Storage:**
