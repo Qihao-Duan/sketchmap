@@ -1459,9 +1459,8 @@ test('a topic with a long address is typed into a box of the topic’s width, no
 });
 
 test('a box wider than the canvas does not make the canvas jump back and forth while typing; zooming with a box open only zooms', async ({ page }) => {
-  // Some 220 keys, each followed by a look at the view: seconds on a quiet machine, but twice it ran into
-  // the time limit in WebKit while other browsers were busy on the same machine.
-  test.slow();
+  // Takes about 7 s. In WebKit it failed three times in full runs with "Tearing down context exceeded the test
+  // timeout": every step here had passed, and closing the browser hung. Alone it passes every time.
   await openNewMap(page);
   await page.locator('g.topic').click();
   await page.keyboard.press('Tab');
