@@ -7,7 +7,7 @@ export const MAX_OUTLINE_DEPTH = 64;
 const BULLET = /^(?:[-*+•]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/;
 const oneLine = (t: string) => t.replace(/\s*\n\s*/g, ' ').trim();
 
-const PRIORITY_MARK = { 1: '🔴', 2: '🟠', 3: '🔵' } as const;
+export const PRIORITY_MARK = { 1: '🔴', 2: '🟠', 3: '🔵' } as const;
 const PRIORITY_FROM_MARK: Record<string, 1 | 2 | 3> = { '🔴': 1, '🟠': 2, '🔵': 3 };
 const KEY_WITH_STARS = 'Key on topics whose text contains **';
 
@@ -118,46 +118,62 @@ export function mainBranchTextsInOutline(root: MapNode): string[] | null {
   return back.root.children.map((c) => c.text);
 }
 
-/** Headings and indented bullets (any indent width; a tab counts as 4 spaces) → a topic tree. */
-export function parseOutline(text: string): ParsedOutline | null {
-  const items: Array<{ depth: number; text: string }> = [];
+/** One topic line of an outline: its level (the least one is 0), its text without the bullet, and the line it stands on. */
+export interface OutlineItem {
+  depth: number;
+  text: string;
+  line: number;
+}
+
+/** The topic lines of headings and indented bullets (any indent width; a tab counts as 4 spaces). */
+export function outlineItems(lines: readonly string[]): OutlineItem[] {
+  const items: OutlineItem[] = [];
   let headingDepth = -1;
   let indents: number[] = [];
-  for (const raw of text.replace(/\r\n?/g, '\n').split('\n')) {
-    if (!raw.trim()) continue;
+  lines.forEach((raw, line) => {
+    if (!raw.trim()) return;
     const heading = /^\s*(#{1,6})\s+(.*)$/.exec(raw);
     if (heading) {
-      if (!heading[2].trim()) continue;
+      if (!heading[2].trim()) return;
       headingDepth = heading[1].length - 1;
       indents = [];
-      items.push({ depth: headingDepth, text: heading[2].trim() });
-      continue;
+      items.push({ depth: headingDepth, text: heading[2].trim(), line });
+      return;
     }
     const body = raw.trimStart().replace(BULLET, '').trim();
-    if (!body) continue;
+    if (!body) return;
     const indent = /^[\t ]*/.exec(raw)![0].replace(/\t/g, '    ').length;
     while (indents.length && indent < indents[indents.length - 1]) indents.pop();
     if (!indents.length || indent >= indents[indents.length - 1] + 2) indents.push(indent);
-    items.push({ depth: headingDepth + indents.length, text: body });
-  }
-  if (!items.length) return null;
-
+    items.push({ depth: headingDepth + indents.length, text: body, line });
+  });
   const base = items.reduce((m, i) => Math.min(m, i.depth), Infinity);
   for (const i of items) i.depth -= base;
+  return items;
+}
+
+/** Hangs the items under `root`, the first level being its main branches. A level that skips one is pulled in. */
+export function hangItems(root: MapNode, items: readonly OutlineItem[], make: (item: OutlineItem) => MapNode): void {
+  const chain: MapNode[] = [root];
+  for (const it of items) {
+    const depth = Math.max(1, Math.min(it.depth, chain.length, MAX_OUTLINE_DEPTH));
+    const node = make(it);
+    chain.length = depth;
+    chain[depth - 1].children.push(node);
+    chain[depth] = node;
+  }
+}
+
+/** Headings and indented bullets (any indent width; a tab counts as 4 spaces) → a topic tree. */
+export function parseOutline(text: string): ParsedOutline | null {
+  const items = outlineItems(text.replace(/\r\n?/g, '\n').split('\n'));
+  if (!items.length) return null;
   const synthetic = !(items[0].depth === 0 && items.filter((i) => i.depth === 0).length === 1);
   const make = (t: string): MapNode => {
     const { text: body, ...rest } = readDecorations(t);
     return { id: newNodeId(), text: body.slice(0, MAX_TEXT), children: [], ...rest };
   };
   const root = synthetic ? make('Outline') : make(items.shift()!.text);
-
-  const chain: MapNode[] = [root];
-  for (const it of items) {
-    const depth = Math.max(1, Math.min(it.depth + (synthetic ? 1 : 0), chain.length, MAX_OUTLINE_DEPTH));
-    const node = make(it.text);
-    chain.length = depth;
-    chain[depth - 1].children.push(node);
-    chain[depth] = node;
-  }
+  hangItems(root, synthetic ? items.map((i) => ({ ...i, depth: i.depth + 1 })) : items, (i) => make(i.text));
   return { root, synthetic };
 }

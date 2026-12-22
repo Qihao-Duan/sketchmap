@@ -3,12 +3,13 @@ import type { Env } from './index';
 import { API_HEADERS, errorResponse, json } from './http';
 import { MapValidationError, parseMindMap } from '../src/shared/schema';
 import { plainTitle } from '../src/shared/title';
-import { LIMITS, type MapSummary, type MindMap } from '../src/shared/types';
+import { LIMITS, type LayoutKind, type MapNode, type MapSummary, type MindMap } from '../src/shared/types';
 import { newMapId, newNodeId } from '../src/model/ids';
+import { deleteBackups } from './backups';
 import { deleteImages } from './images';
 
-const ID_RE = /^[A-Za-z0-9_-]{21}$/;
-const objectKey = (id: string) => `maps/${id}.json`;
+export const ID_RE = /^[A-Za-z0-9_-]{21}$/;
+export const objectKey = (id: string) => `maps/${id}.json`;
 // R2 `put` replaces custom metadata, so every write sends every field. `owner` is the Google account a map
 // belongs to (`google:<account id>`). It is kept here, beside the map and out of its JSON, so no client can set
 // it; nothing reads it yet. It is recorded from the start so that giving each account its own maps later needs
@@ -18,7 +19,8 @@ const metadata = (m: MindMap, owner: string | undefined) => ({
 });
 const CONFLICT = 'The map changed since you loaded it';
 
-export async function listMaps(env: Env): Promise<Response> {
+/** Every map, the one changed last first. */
+export async function mapSummaries(env: Env): Promise<MapSummary[]> {
   const out: MapSummary[] = [];
   let cursor: string | undefined;
   do {
@@ -32,8 +34,38 @@ export async function listMaps(env: Env): Promise<Response> {
     }
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
-  out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  return json(out);
+  return out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+export const listMaps = async (env: Env): Promise<Response> => json(await mapSummaries(env));
+
+/** Stores a new map under a new id. `who`: whose it is; nobody's yet without. */
+export async function storeNewMap(root: MapNode, layout: LayoutKind, env: Env, who?: Who): Promise<{ map: MindMap; etag: string }> {
+  const map: MindMap = { id: newMapId(), title: plainTitle(root), layout, version: 1, updatedAt: new Date().toISOString(), root };
+  const obj = await env.MAPS.put(objectKey(map.id), JSON.stringify(map), {
+    httpMetadata: { contentType: 'application/json' },
+    customMetadata: metadata(map, who && ownerId(who)),
+  });
+  return { map, etag: obj!.httpEtag };
+}
+
+/** Writes a changed map over the stored version `current`. Null, with nothing written, when that is no longer the stored one. */
+export async function storeOver(
+  current: Pick<R2Object, 'etag' | 'customMetadata'>, changed: MindMap, env: Env, who?: Who,
+): Promise<{ map: MindMap; etag: string } | null> {
+  const map: MindMap = {
+    ...changed,
+    version: Number(current.customMetadata?.version ?? '0') + 1,
+    updatedAt: new Date().toISOString(),
+    title: plainTitle(changed.root),
+  };
+  const obj = await env.MAPS.put(objectKey(map.id), JSON.stringify(map), {
+    onlyIf: { etagMatches: current.etag },
+    httpMetadata: { contentType: 'application/json' },
+    // A map keeps its owner; one without an owner (made with the owner key) gets the account that first saves it.
+    customMetadata: metadata(map, current.customMetadata?.owner ?? (who && ownerId(who))),
+  });
+  return obj && { map, etag: obj.httpEtag };
 }
 
 export async function createMap(request: Request, env: Env, who: Who): Promise<Response> {
@@ -44,13 +76,8 @@ export async function createMap(request: Request, env: Env, who: Who): Promise<R
   } catch {
     // an empty or non-JSON body just means "default title"
   }
-  const root = { id: newNodeId(), text, children: [] };
-  const map: MindMap = { id: newMapId(), title: plainTitle(root), layout: 'map', version: 1, updatedAt: new Date().toISOString(), root };
-  const obj = await env.MAPS.put(objectKey(map.id), JSON.stringify(map), {
-    httpMetadata: { contentType: 'application/json' },
-    customMetadata: metadata(map, ownerId(who)),
-  });
-  return json(map, { status: 201, headers: { ETag: obj!.httpEtag } });
+  const { map, etag } = await storeNewMap({ id: newNodeId(), text, children: [] }, 'map', env, who);
+  return json(map, { status: 201, headers: { ETag: etag } });
 }
 
 export async function getMap(id: string, env: Env): Promise<Response> {
@@ -82,26 +109,16 @@ export async function saveMap(id: string, request: Request, env: Env, who: Who):
   if (!current) return errorResponse(404, 'Not found');
   if (current.etag !== etag) return errorResponse(409, CONFLICT, { ETag: current.httpEtag });
 
-  const saved: MindMap = {
-    ...incoming,
-    version: Number(current.customMetadata?.version ?? '0') + 1,
-    updatedAt: new Date().toISOString(),
-    title: plainTitle(incoming.root),
-  };
-  const obj = await env.MAPS.put(objectKey(id), JSON.stringify(saved), {
-    onlyIf: { etagMatches: etag },
-    httpMetadata: { contentType: 'application/json' },
-    // A map keeps its owner; one without an owner (made with the owner key) gets the account that first saves it.
-    customMetadata: metadata(saved, current.customMetadata?.owner ?? ownerId(who)),
-  });
-  if (!obj) return errorResponse(409, CONFLICT); // someone saved between head() and put()
-  return json(saved, { headers: { ETag: obj.httpEtag } });
+  const saved = await storeOver(current, incoming, env, who);
+  if (!saved) return errorResponse(409, CONFLICT); // someone saved between head() and put()
+  return json(saved.map, { headers: { ETag: saved.etag } });
 }
 
 export async function deleteMap(id: string, env: Env): Promise<Response> {
   if (ID_RE.test(id)) {
-    // Images first: if that fails, the map is still there and the delete can be retried (no orphaned images).
+    // Images and backups first: if that fails, the map is still there and the delete can be retried (nothing orphaned).
     await deleteImages(id, env);
+    await deleteBackups(id, env);
     await env.MAPS.delete(objectKey(id));
   }
   return new Response(null, { status: 204, headers: API_HEADERS });

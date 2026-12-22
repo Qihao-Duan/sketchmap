@@ -244,6 +244,11 @@ export function countDescendants(node: MapNode): number {
   return node.children.reduce((sum, c) => sum + 1 + countDescendants(c), 0);
 }
 
+/** How many levels there are below a topic: 0 for one without subtopics. */
+export function levelsBelow(node: MapNode): number {
+  return node.children.reduce((most, c) => Math.max(most, levelsBelow(c) + 1), 0);
+}
+
 export function visibleChildren(node: MapNode): MapNode[] {
   return node.collapsed ? [] : node.children;
 }

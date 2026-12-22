@@ -7,7 +7,7 @@ export default defineConfig({
       miniflare: {
         compatibilityDate: '2026-11-01',
         r2Buckets: ['MAPS'],
-        bindings: { OWNER_KEY: 'test-owner-key' },
+        bindings: { OWNER_KEY: 'test-owner-key', MCP_KEY: 'test-connector-key-0123456789abcdef' },
       },
     }),
   ],

@@ -18,6 +18,7 @@
   },
   "dependencies": {
     "@excalidraw/excalidraw": "0.18.1",
+    "@modelcontextprotocol/server": "2.6.0",
     "immer": "^11.2.10",
     "nanoid": "^6.0.2",
     "react": "^19.3.1",

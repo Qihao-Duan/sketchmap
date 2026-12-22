@@ -2,6 +2,7 @@ import { serveAsset } from './assets';
 import { authorize } from './auth';
 import { googleEnabled, handleAuth } from './google';
 import { errorResponse, json } from './http';
+import { handleMcp } from './mcp';
 import { createMap, deleteMap, getMap, listMaps, saveMap } from './maps';
 import { uploadImage, serveImage } from './images';
 import { getSettings, saveSettings } from './settings';
@@ -15,6 +16,8 @@ export interface Env {
   GOOGLE_CLIENT_SECRET?: string;
   /** The Google accounts allowed to edit: emails separated by commas or spaces. */
   OWNER_EMAILS?: string;
+  /** The key AI apps connect with (see worker/mcp.ts). A Worker secret of its own; the connector is off while it is not set. */
+  MCP_KEY?: string;
 }
 
 export async function handleApi(request: Request, env: Env): Promise<Response> {
@@ -67,6 +70,17 @@ export default {
         return errorResponse(500, 'Internal error');
       }
     }
+    if (url.pathname === '/mcp') {
+      try {
+        return await handleMcp(request, env);
+      } catch (e) {
+        console.error(e);
+        return errorResponse(500, 'Internal error');
+      }
+    }
+    // An AI app refused at /mcp looks here for a sign-in service. There is none; the app's page, which any
+    // unknown address gets, would look like a broken one.
+    if (url.pathname.startsWith('/.well-known/')) return errorResponse(404, 'Not found');
     if (url.pathname.startsWith('/auth/')) {
       try {
         return await handleAuth(request, env);

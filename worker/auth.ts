@@ -4,18 +4,23 @@ import { readSession } from './session';
 
 const encoder = new TextEncoder();
 
-/** True when the request carries `Authorization: Bearer <ownerKey>`, compared in constant time. */
-export function isOwner(request: Request, ownerKey: string): boolean {
-  const match = /^Bearer (.+)$/.exec(request.headers.get('Authorization') ?? '');
-  if (!match || !ownerKey) return false;
-  const given = encoder.encode(match[1]);
-  const expected = encoder.encode(ownerKey);
+/** The key in the request's `Authorization: Bearer <key>` header, or null. */
+export const bearer = (request: Request): string | null => /^Bearer (.+)$/.exec(request.headers.get('Authorization') ?? '')?.[1] ?? null;
+
+/** Whether `sent` is the secret `key`, compared in constant time. An unset key matches nothing. */
+export function sameKey(sent: string | null, key: string | undefined): boolean {
+  if (!sent || !key) return false;
+  const given = encoder.encode(sent);
+  const expected = encoder.encode(key);
   if (given.byteLength !== expected.byteLength) {
     crypto.subtle.timingSafeEqual(expected, expected); // keep timing similar
     return false;
   }
   return crypto.subtle.timingSafeEqual(given, expected);
 }
+
+/** True when the request carries `Authorization: Bearer <ownerKey>`. */
+export const isOwner = (request: Request, ownerKey: string): boolean => sameKey(bearer(request), ownerKey);
 
 /** Who is asking: the holder of the owner key, or a Google account on the owner's list. */
 export type Who = { via: 'key' } | { via: 'google'; sub: string; email: string };
