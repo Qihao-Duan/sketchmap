@@ -22,6 +22,8 @@ export interface EditorState {
   future: MindMap[];
   /** Goes up on every user change to `map`; autosave watches it. */
   revision: number;
+  /** The map changed elsewhere that was taken over last (see `takeOver`); null before any. */
+  takenOver: MindMap | null;
   /** `note:<id>` while consecutive note edits on that topic share one undo step. */
   lastEdit?: string;
 }
@@ -47,8 +49,12 @@ export type EditorAction =
   | { type: 'redo' }
   | { type: 'serverSaved'; map: MindMap }
   | { type: 'replaceMap'; map: MindMap; dirty: boolean }
-  /** The stored map was changed elsewhere (by an AI app, say) while nothing here was unsaved: show it, as one undo step. */
-  | { type: 'takeOver'; map: MindMap }
+  /**
+   * The stored map was changed elsewhere (by an AI app, say) while nothing here was unsaved: show it, as one
+   * undo step. `revision`: the state's when that was decided. If it has moved on since, nothing happens, and
+   * `takenOver` stays what it was.
+   */
+  | { type: 'takeOver'; map: MindMap; revision: number }
   | { type: 'setLayout'; layout: LayoutKind }
   | { type: 'pasteNodes'; nodes: MapNode[] }
   | { type: 'replaceRoot'; root: MapNode }
@@ -83,7 +89,7 @@ export function initEditor(map: MindMap): EditorState {
   // change, so that the first change (removing the branch before them, say) cannot move them. Not a
   // change of the user's: nothing is saved for it.
   const settled = produce(map, (d) => void T.settleSides(d.root));
-  return { map: settled, selectedId: map.root.id, extraIds: NONE, editing: null, past: [], future: [], revision: 0 };
+  return { map: settled, selectedId: map.root.id, extraIds: NONE, editing: null, past: [], future: [], revision: 0, takenOver: null };
 }
 
 /** Every selected topic, the current one first; none while nothing is selected. */
@@ -468,12 +474,12 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
       };
 
     case 'takeOver': {
-      if (state.editing) return state;
+      if (state.editing || state.revision !== action.revision) return state;
       const { version, updatedAt, title } = action.map;
       const same = JSON.stringify([action.map.layout, action.map.root]) === JSON.stringify([state.map.layout, state.map.root]);
-      if (same) return { ...state, map: { ...state.map, version, updatedAt, title } };
+      if (same) return { ...state, map: { ...state.map, version, updatedAt, title }, takenOver: action.map };
       // It is stored already: `revision` stays, so nothing is saved. Undoing it is a change, and is.
-      return { ...commit(state, action.map, survivingSelection(action.map, state)), revision: state.revision };
+      return { ...commit(state, action.map, survivingSelection(action.map, state)), revision: state.revision, takenOver: action.map };
     }
 
     case 'replaceMap':

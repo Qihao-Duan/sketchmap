@@ -12,24 +12,25 @@ export interface Backup {
   /** The tool whose change came after it. */
   before: string;
   topics: number;
+  /** Whether the user made this version, in the editor, and not an AI. */
+  own: boolean;
 }
 
 const folder = (mapId: string) => `backups/${mapId}/`;
 const backupKey = (mapId: string, version: number) => `${folder(mapId)}v${version}`;
 
 const NEWEST = 50;
-const DAYS = 30;
+const NEWEST_OWN = 100;
 
 /**
- * The backups no longer worth keeping: all but the newest 50 and, for 30 days, the first of each day. A long
- * session makes many; the first of its day is the map from before the AI started.
+ * The backups no longer worth keeping: all but the newest 50 and, of the versions the user saved last, the
+ * newest 100. A long session of an AI makes many backups, of its own work in progress; the user's versions
+ * among them may be the only copy of what was made by hand, for the editor's saves make no backup.
  */
-export function backupsToDrop(list: readonly Backup[], now = Date.now()): Backup[] {
+export function backupsToDrop(list: readonly Backup[]): Backup[] {
   const newest = [...list].sort((a, b) => b.version - a.version);
-  const firstOfDay = new Map<string, number>();
-  for (const b of newest) if (now - Date.parse(b.at) < DAYS * 86_400_000) firstOfDay.set(b.at.slice(0, 10), b.version);
-  const first = new Set(firstOfDay.values());
-  return newest.slice(NEWEST).filter((b) => !first.has(b.version));
+  const own = new Set(newest.filter((b) => b.own).slice(0, NEWEST_OWN));
+  return newest.filter((b, i) => (b.own ? !own.has(b) : i >= NEWEST));
 }
 
 /** Newest first. */
@@ -42,7 +43,7 @@ export async function listBackups(mapId: string, env: Env): Promise<Backup[]> {
       const version = Number(o.key.slice(folder(mapId).length + 1));
       if (!Number.isInteger(version)) continue;
       const m = o.customMetadata ?? {};
-      out.push({ version, at: m.at ?? o.uploaded.toISOString(), before: m.before ?? '', topics: Number(m.topics ?? 0) });
+      out.push({ version, at: m.at ?? o.uploaded.toISOString(), before: m.before ?? '', topics: Number(m.topics ?? 0), own: m.own !== '0' });
     }
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
@@ -53,7 +54,7 @@ export async function listBackups(mapId: string, env: Env): Promise<Backup[]> {
 export async function keepBackup(mapId: string, json: string, backup: Backup, env: Env): Promise<void> {
   await env.MAPS.put(backupKey(mapId, backup.version), json, {
     httpMetadata: { contentType: 'application/json' },
-    customMetadata: { at: backup.at, before: backup.before, topics: String(backup.topics) },
+    customMetadata: { at: backup.at, before: backup.before, topics: String(backup.topics), own: backup.own ? '1' : '0' },
   });
 }
 

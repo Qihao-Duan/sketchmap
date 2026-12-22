@@ -188,6 +188,12 @@ describe('the connector: making a map', () => {
     expect(await made({ title: 'Paper' })).toEqual(['Paper']);
   });
 
+  it('keeps every line of the title, and reads its signs', async () => {
+    const made = async (args: Record<string, unknown>) => (await stored(/\/e\/([A-Za-z0-9_-]{21})/.exec(await ok('create_map', args))![1])).root;
+    expect(texts(await made({ title: 'Plan 2027\nDraft for Anna', outline: '- Plan 2027\n  - A' }))).toEqual(['Plan 2027\nDraft for Anna', ['Plan 2027', ['A']]]);
+    expect(await made({ title: '⭐ Plan<br>for 2027' })).toMatchObject({ text: 'Plan\nfor 2027', emoji: '⭐' });
+  });
+
   it('makes nothing from an outline it cannot read', async () => {
     const before = await ok('list_maps');
     await fails('create_map', { title: 'Bad', outline: `- ${'x'.repeat(5001)}` });
@@ -270,6 +276,49 @@ describe('the connector: changing a map', () => {
     expect(texts((await stored(id)).root)).toEqual(['Plan', ['Beta']]);
   });
 
+  it('reads <br> in a text as a line break, and refuses signs that have a property of their own', async () => {
+    const id = await sample({}, n('r', 'Plan', [n('a', 'one\ntwo'), n('b', 'Use {key}')]));
+    expect(await ok('read_map', { map_id: id })).toContain('[#a] one<br>two');
+    await ok('update_topics', { map_id: id, changes: [{ topic_id: 'a', text: 'one<br>three' }] });
+    expect((await stored(id)).root.children[0].text).toBe('one\nthree');
+    expect(await fails('update_topics', { map_id: id, changes: [{ topic_id: 'a', text: '🔴 **Alpha 2**' }] })).toMatch(/priority, marker/);
+    expect(await fails('update_topics', { map_id: id, changes: [{ topic_id: 'a', note: 'x… (note shortened, 700 more characters)' }] })).toMatch(/shortened/);
+    // What a reading shows for such a text can be written back.
+    const shown = /\[#b\] (.*)$/m.exec(await ok('read_map', { map_id: id }))![1];
+    await ok('update_topics', { map_id: id, changes: [{ topic_id: 'b', text: shown.replace('Use', 'Try') }] });
+    expect((await stored(id)).root.children[1]).toMatchObject({ text: 'Try {key}' });
+  });
+
+  it('puts a topic on the side of the main branch it is moved beside', async () => {
+    const sides = n('r', 'Plan', [n('a', 'A', [n('x', 'X')], { side: 'right' }), n('b', 'B', [], { side: 'left' }), n('c', 'C', [], { side: 'right' })]);
+    const id = await sample({}, sides);
+    const shown = async () => (await stored(id)).root.children.map((c) => [c.text, c.side]);
+    await ok('move_topics', { map_id: id, topic_ids: ['x'], target_id: 'b', place: 'before' });
+    expect(await shown()).toEqual([['A', 'right'], ['X', 'left'], ['B', 'left'], ['C', 'right']]);
+    await ok('move_topics', { map_id: id, topic_ids: ['c'], target_id: 'b', place: 'after' });
+    expect(await shown()).toEqual([['A', 'right'], ['X', 'left'], ['B', 'left'], ['C', 'left']]);
+  });
+
+  it('leaves a main branch where it is shown when the one it took its side from goes', async () => {
+    const id = await sample({}, n('r', 'Plan', [n('a', 'A', [], { side: 'left' }), n('b', 'B'), n('c', 'C', [], { side: 'right' })]));
+    await ok('remove_topics', { map_id: id, topic_ids: ['a'] });
+    expect((await stored(id)).root.children.map((c) => [c.text, c.side])).toEqual([['B', 'left'], ['C', 'right']]);
+  });
+
+  it('refuses to guess between two topics with the same id', async () => {
+    const id = await sample({}, n('r', 'Plan', [n('a', 'first', [n('x', 'X')]), n('a', 'second', [n('y', 'Y')]), n('b', 'B')]));
+    expect(await fails('move_topics', { map_id: id, topic_ids: ['a'], target_id: 'b' })).toMatch(/two topics/i);
+    expect((await stored(id)).version).toBe(2);
+  });
+
+  it('refuses a change that would make the map larger than it can be', async () => {
+    const id = await sample({}, n('r', 'Plan', Array.from({ length: 45 }, (_, i) => n(`t${i}`, 'T'))));
+    const fill = (from: number, to: number) => ({ map_id: id, changes: Array.from({ length: to - from }, (_, i) => ({ topic_id: `t${from + i}`, note: 'x'.repeat(50_000) })) });
+    await ok('update_topics', fill(0, 30));
+    expect(await fails('update_topics', fill(30, 45))).toMatch(/2 MB/);
+    expect((await stored(id)).version).toBe(3);
+  });
+
   it('refuses a map deeper than the editor handles', async () => {
     let root = n('x64', 'end');
     for (let i = 63; i >= 0; i--) root = n(`x${i}`, 't', [root]);
@@ -288,14 +337,14 @@ describe('the connector: changing a map', () => {
 });
 
 describe('the connector: a save of yours at the same moment', () => {
-  /** An environment where `before` runs just before the connector writes the map, as if you saved then. */
-  function racing(id: string, times: number, before: () => Promise<void>): Env {
+  /** An environment where `before` runs just before the connector writes the map (or `at`), as if you saved then. */
+  function racing(id: string, times: number, before: () => Promise<void>, at = `maps/${id}.json`): Env {
     let left = times;
     const MAPS = new Proxy(E.MAPS, {
       get(target, prop) {
         if (prop !== 'put') return (...args: unknown[]) => (target as any)[prop](...args);
         return async (key: string, ...rest: unknown[]) => {
-          if (key === `maps/${id}.json` && left-- > 0) await before();
+          if (key.startsWith(at) && left-- > 0) await before();
           return (target as any).put(key, ...rest);
         };
       },
@@ -322,8 +371,24 @@ describe('the connector: a save of yours at the same moment', () => {
   });
 
   it('leaves nothing behind when the map is deleted meanwhile', async () => {
+    for (const at of ['maps/', 'backups/']) {
+      const id = await sample();
+      await fails('add_topics', { map_id: id, target_id: 'b', outline: '- x' }, racing(id, 1, async () => void (await owner(`/api/maps/${id}`, { method: 'DELETE' })), at));
+      expect((await send(`/api/maps/${id}`)).status).toBe(404);
+      expect((await E.MAPS.list({ prefix: `backups/${id}/` })).objects).toEqual([]);
+    }
+  });
+
+  it('leaves nothing behind when it changes the map while that is being deleted', async () => {
     const id = await sample();
-    await fails('add_topics', { map_id: id, target_id: 'b', outline: '- x' }, racing(id, 1, async () => void (await owner(`/api/maps/${id}`, { method: 'DELETE' }))));
+    const MAPS = new Proxy(E.MAPS, {
+      get: (target, prop) => async (...args: any[]) => {
+        // The backups are gone already, the map not yet.
+        if (prop === 'delete' && args[0] === `maps/${id}.json`) await ok('add_topics', { map_id: id, target_id: 'b', outline: '- x' });
+        return (target as any)[prop](...args);
+      },
+    });
+    await send(`/api/maps/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${OWNER}` } }, { ...E, MAPS });
     expect((await send(`/api/maps/${id}`)).status).toBe(404);
     expect((await E.MAPS.list({ prefix: `backups/${id}/` })).objects).toEqual([]);
   });
@@ -373,30 +438,52 @@ describe('the connector: backups', () => {
   it('go when the map is deleted, and are not public', async () => {
     const id = await sample();
     await ok('remove_topics', { map_id: id, topic_ids: ['a'] });
+    for (const path of [`/api/backups/${id}/v2`, `/api/maps/${id}/backups`, `/api/maps/${id}/v2`, `/img/backups/${id}/v2`]) expect([path, (await send(path)).status]).toEqual([path, 404]);
+    expect(await ok('list_maps')).not.toContain('backups/');
     const { objects } = await E.MAPS.list({ prefix: `backups/${id}/` });
     expect(objects).toHaveLength(1);
     expect((await owner(`/api/maps/${id}`, { method: 'DELETE' })).status).toBe(204);
     expect((await E.MAPS.list({ prefix: `backups/${id}/` })).objects).toEqual([]);
   });
 
-  it('keeps the newest 50, and the first of each day for 30 days', () => {
-    const now = Date.parse('2026-12-22T12:00:00Z');
-    const at = (iso: string, i: number): Backup => ({ version: i, at: iso, before: 'x', topics: 1 });
-    // 60 today, one minute apart; three on each of two earlier days, one long ago.
-    const list = [
-      at('2026-10-01T10:00:00Z', 1),
-      ...[1, 2, 3].map((h, i) => at(`2026-12-01T0${h}:00:00Z`, 2 + i)),
-      ...[1, 2, 3].map((h, i) => at(`2026-12-20T0${h}:00:00Z`, 5 + i)),
-      ...Array.from({ length: 60 }, (_, i) => at(new Date(Date.parse('2026-12-22T08:00:00Z') + i * 60_000).toISOString(), 8 + i)),
-    ];
-    const dropped = new Set(backupsToDrop(list, now).map((b) => b.version));
-    const kept = list.map((b) => b.version).filter((v) => !dropped.has(v));
-    expect(kept).toEqual([2, 5, 8, ...Array.from({ length: 50 }, (_, i) => 18 + i)]);
-    expect(backupsToDrop(list.slice(0, 7), now)).toEqual([]);
+  it('keeps the newest 50, and of the versions the owner last saved the newest 100', () => {
+    const make = (count: number, own: (version: number) => boolean): Backup[] =>
+      Array.from({ length: count }, (_, i) => ({ version: i + 1, at: '2026-12-22T08:00:00Z', before: 'x', topics: 1, own: own(i + 1) }));
+    const kept = (list: Backup[]) => {
+      const dropped = new Set(backupsToDrop(list).map((b) => b.version));
+      return list.map((b) => b.version).filter((v) => !dropped.has(v));
+    };
+    expect(kept(make(60, (v) => v === 1 || v === 5))).toEqual([1, 5, ...Array.from({ length: 50 }, (_, i) => 11 + i)]);
+    expect(kept(make(50, () => false))).toHaveLength(50);
+    expect(kept(make(300, () => true))).toHaveLength(100);
+  });
+
+  it('never drops the only copy of what was made by hand between two changes of an AI', async () => {
+    const id = await sample();
+    await ok('add_topics', { map_id: id, target_id: 'b', outline: '- first by AI' });
+    const res = await send(`/api/maps/${id}`);
+    const map = (await res.json()) as MindMap;
+    map.root.children.push(n('mine', 'made by hand'));
+    await owner(`/api/maps/${id}`, { method: 'PUT', body: JSON.stringify(map), headers: { 'If-Match': res.headers.get('ETag')! } });
+    await ok('remove_topics', { map_id: id, topic_ids: ['mine'] });
+    for (let i = 0; i < 52; i++) await ok('update_topics', { map_id: id, changes: [{ topic_id: 'a', text: `Alpha ${i}` }] });
+
+    const list = await ok('list_backups', { map_id: id });
+    const lines = list.split('\n').filter((l) => l.startsWith('- v'));
+    expect(lines).toHaveLength(52); // the newest 50, and two older ones last saved by the owner
+    expect(lines.filter((l) => l.includes('saved by the user')).map((l) => /v\d+/.exec(l)![0])).toEqual(['v4', 'v2']);
+    await ok('restore_backup', { map_id: id, backup: 'v4' });
+    expect(texts((await stored(id)).root)).toContainEqual(['made by hand']);
   });
 });
 
 describe('the connector: trouble', () => {
+  it('refuses a request that is far too large, and lets no answer be stored', async () => {
+    const big = await send('/mcp', { method: 'POST', headers: { Authorization: `Bearer ${KEY}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: `{"x":"${'x'.repeat(2_200_000)}"}` });
+    expect(big.status).toBe(413);
+    expect((await rpc('tools/list')).headers.get('Cache-Control')).toBe('no-store');
+  });
+
   it('reports a storage failure without its details', async () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const MAPS = new Proxy(E.MAPS, { get: () => async () => { throw new Error('secret detail'); } });

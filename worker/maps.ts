@@ -14,9 +14,14 @@ export const objectKey = (id: string) => `maps/${id}.json`;
 // belongs to (`google:<account id>`). It is kept here, beside the map and out of its JSON, so no client can set
 // it; nothing reads it yet. It is recorded from the start so that giving each account its own maps later needs
 // no guessing about who made what.
-const metadata = (m: MindMap, owner: string | undefined) => ({
-  title: m.title, updatedAt: m.updatedAt, version: String(m.version), ...(owner ? { owner } : {}),
+// `by: 'ai'` marks a version written through the connector; any other was saved by the user (worker/backups.ts).
+const metadata = (m: MindMap, owner: string | undefined, writer: Writer) => ({
+  title: m.title, updatedAt: m.updatedAt, version: String(m.version), ...(owner ? { owner } : {}), ...(writer === 'ai' ? { by: 'ai' } : {}),
 });
+/** Who writes a map: the user, signed in one way or the other, or an AI app. */
+export type Writer = Who | 'ai';
+const accountOf = (writer: Writer) => (writer === 'ai' ? undefined : ownerId(writer));
+export const savedByUser = (stored: Pick<R2Object, 'customMetadata'>): boolean => stored.customMetadata?.by !== 'ai';
 const CONFLICT = 'The map changed since you loaded it';
 
 /** Every map, the one changed last first. */
@@ -39,19 +44,19 @@ export async function mapSummaries(env: Env): Promise<MapSummary[]> {
 
 export const listMaps = async (env: Env): Promise<Response> => json(await mapSummaries(env));
 
-/** Stores a new map under a new id. `who`: whose it is; nobody's yet without. */
-export async function storeNewMap(root: MapNode, layout: LayoutKind, env: Env, who?: Who): Promise<{ map: MindMap; etag: string }> {
+/** Stores a new map under a new id. */
+export async function storeNewMap(root: MapNode, layout: LayoutKind, env: Env, writer: Writer): Promise<{ map: MindMap; etag: string }> {
   const map: MindMap = { id: newMapId(), title: plainTitle(root), layout, version: 1, updatedAt: new Date().toISOString(), root };
   const obj = await env.MAPS.put(objectKey(map.id), JSON.stringify(map), {
     httpMetadata: { contentType: 'application/json' },
-    customMetadata: metadata(map, who && ownerId(who)),
+    customMetadata: metadata(map, accountOf(writer), writer),
   });
   return { map, etag: obj!.httpEtag };
 }
 
 /** Writes a changed map over the stored version `current`. Null, with nothing written, when that is no longer the stored one. */
 export async function storeOver(
-  current: Pick<R2Object, 'etag' | 'customMetadata'>, changed: MindMap, env: Env, who?: Who,
+  current: Pick<R2Object, 'etag' | 'customMetadata'>, changed: MindMap, env: Env, writer: Writer,
 ): Promise<{ map: MindMap; etag: string } | null> {
   const map: MindMap = {
     ...changed,
@@ -63,7 +68,7 @@ export async function storeOver(
     onlyIf: { etagMatches: current.etag },
     httpMetadata: { contentType: 'application/json' },
     // A map keeps its owner; one without an owner (made with the owner key) gets the account that first saves it.
-    customMetadata: metadata(map, current.customMetadata?.owner ?? (who && ownerId(who))),
+    customMetadata: metadata(map, current.customMetadata?.owner ?? accountOf(writer), writer),
   });
   return obj && { map, etag: obj.httpEtag };
 }
@@ -120,6 +125,8 @@ export async function deleteMap(id: string, env: Env): Promise<Response> {
     await deleteImages(id, env);
     await deleteBackups(id, env);
     await env.MAPS.delete(objectKey(id));
+    // Once more: an AI may have changed the map, and so made a backup, just before it went.
+    await deleteBackups(id, env);
   }
   return new Response(null, { status: 204, headers: API_HEADERS });
 }

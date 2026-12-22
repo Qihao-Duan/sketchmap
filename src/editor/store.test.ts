@@ -856,7 +856,8 @@ describe('a map changed elsewhere (by an AI app) and taken over', () => {
 
   it('is one undo step, and is not saved back', () => {
     const before = reduce(initEditor(base()), { type: 'select', id: 'a' });
-    let s = reduce(before, { type: 'takeOver', map: theirs() });
+    let s = reduce(before, { type: 'takeOver', map: theirs(), revision: before.revision });
+    expect(s.takenOver).not.toBeNull();
     expect([texts(s), s.map.version, s.selectedId, s.past.length, s.revision]).toEqual([['A, changed', 'New'], 5, 'a', 1, before.revision]);
     s = reduce(s, { type: 'undo' });
     // Undoing it is the user's change, so that one is saved.
@@ -866,15 +867,21 @@ describe('a map changed elsewhere (by an AI app) and taken over', () => {
 
   it('keeps nothing selected, and falls back to the central topic when the selected one is gone', () => {
     const none = reduce(initEditor(base()), { type: 'selectMany', ids: [] });
-    expect(reduce(none, { type: 'takeOver', map: theirs() }).selectedId).toBeNull();
+    expect(reduce(none, { type: 'takeOver', map: theirs(), revision: 0 }).selectedId).toBeNull();
     const gone = reduce(initEditor(base()), { type: 'select', id: 'a1' });
-    expect(reduce(gone, { type: 'takeOver', map: theirs() }).selectedId).toBe('r');
+    expect(reduce(gone, { type: 'takeOver', map: theirs(), revision: 0 }).selectedId).toBe('r');
   });
 
   it('makes no undo step when only the version differs, and does nothing while a topic is being typed', () => {
-    const s = reduce(reduce(initEditor(base()), { type: 'takeOver', map: { ...base(), version: 9 } }), { type: 'select', id: 'a' });
+    const s = reduce(reduce(initEditor(base()), { type: 'takeOver', map: { ...base(), version: 9 }, revision: 0 }), { type: 'select', id: 'a' });
     expect([s.past.length, s.map.version]).toEqual([0, 9]);
     const typing = reduce(s, { type: 'startEdit' });
-    expect(reduce(typing, { type: 'takeOver', map: theirs() })).toBe(typing);
+    expect(reduce(typing, { type: 'takeOver', map: theirs(), revision: 0 })).toBe(typing);
+  });
+
+  it('is refused when something changed here since it was decided: an image that finished uploading, say', () => {
+    const s = reduce(initEditor(base()), { type: 'setNote', id: 'a', note: 'mine' });
+    const after = reduce(s, { type: 'takeOver', map: theirs(), revision: 0 });
+    expect([after.map, after.past, after.takenOver]).toEqual([s.map, s.past, null]);
   });
 });

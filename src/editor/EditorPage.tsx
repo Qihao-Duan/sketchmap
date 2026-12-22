@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { ApiError, createApi, type ApiClient } from '../api/client';
+import { ApiError, createApi, type ApiClient, type Saved } from '../api/client';
 import { fetchSession } from '../auth/access';
 import { clearOwnerKey, getOwnerKey, setOwnerKey } from '../auth/ownerKey';
 import { SignIn } from '../auth/SignIn';
@@ -65,15 +65,15 @@ export function Editor({ initial, etag, api, measureFactory = canvasMeasure, sto
    * then stays where it is (see where the view follows the selection, below). It holds the topics that
    * were selected before the step. What is no change of the user's does not end it: a save coming back
    * (here), an image that finishes uploading (which goes to `send` itself). A map changed elsewhere and
-   * taken over holds the view too, the central topic included: the user did not ask to go anywhere.
+   * taken over holds the view whatever becomes selected ('any'): the user did not ask to go anywhere.
    */
-  const holdView = useRef<Set<string> | null>(null);
+  const holdView = useRef<Set<string> | 'any' | null>(null);
   const dispatch = useCallback((action: EditorAction) => {
     const now = stateRef.current;
     if (action.type === 'undo' || action.type === 'redo') {
       if ((action.type === 'undo' ? now.past : now.future).length) holdView.current = new Set(selectedIds(now));
     } else if (action.type === 'takeOver') {
-      holdView.current = new Set([...selectedIds(now), action.map.root.id]);
+      holdView.current = 'any';
     } else if (action.type !== 'serverSaved') {
       holdView.current = null;
     }
@@ -173,6 +173,16 @@ export function Editor({ initial, etag, api, measureFactory = canvasMeasure, sto
     };
   }, [askKey, googleSession]);
 
+  // A map changed elsewhere is shown now: the next change is saved on that version. Decided here, once it is
+  // shown, and before the autosave below: a change of the user's can arrive at the same moment (an image that
+  // finishes uploading). If that came first, the map was not taken over, and the save finds out and asks.
+  const arriving = useRef<Saved | null>(null);
+  useEffect(() => {
+    const saved = arriving.current;
+    arriving.current = null;
+    if (saved && state.takenOver === saved.map) saver.rebase(saved.etag);
+  }, [state.takenOver, state.revision, saver]);
+
   // Autosave every user change (server echoes don't bump `revision`).
   const lastRevision = useRef(state.revision);
   useEffect(() => {
@@ -216,11 +226,10 @@ export function Editor({ initial, etag, api, measureFactory = canvasMeasure, sto
         shownEtag: () => saver.currentEtag,
         free: () => saver.idle && !stateRef.current.editing && !modalRef.current,
         takeOver: (saved) => {
-          if (!saver.rebase(saved.etag)) return;
-          const now = stateRef.current.map;
-          const news = JSON.stringify([now.layout, now.root]) !== JSON.stringify([saved.map.layout, saved.map.root]);
-          dispatch({ type: 'takeOver', map: saved.map });
-          if (news) setNotice(CHANGED_ELSEWHERE);
+          const { map, revision } = stateRef.current;
+          arriving.current = saved;
+          dispatch({ type: 'takeOver', map: saved.map, revision });
+          if (JSON.stringify([map.layout, map.root]) !== JSON.stringify([saved.map.layout, saved.map.root])) setNotice(CHANGED_ELSEWHERE);
         },
       }),
     [api, initial.id, saver, dispatch],
@@ -247,6 +256,7 @@ export function Editor({ initial, etag, api, measureFactory = canvasMeasure, sto
   // by the least move (none when it is in view): after a large paste nothing else may be left there.
   useEffect(() => {
     const had = holdView.current;
+    if (had === 'any') return;
     if (had) {
       if (state.selectedId === null || had.has(state.selectedId)) return;
       had.add(state.selectedId);

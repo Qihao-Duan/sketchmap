@@ -30,6 +30,15 @@ describe('watchOutsideChanges', () => {
     expect(deps.takeOver).toHaveBeenCalledExactlyOnceWith(saved);
   });
 
+  it('is not kept waiting by a press whose end never came', async () => {
+    const deps = setup();
+    fire('pointerdown');
+    fire('blur');
+    fire('focus');
+    await settle();
+    expect(deps.takeOver).toHaveBeenCalledOnce();
+  });
+
   it('looks again after a press that began while the map was on its way', async () => {
     let arrive!: () => void;
     const deps = setup(() => new Promise((res) => (arrive = () => res(saved))));
@@ -55,5 +64,55 @@ describe('watchOutsideChanges', () => {
     fire('focus');
     await settle();
     expect(deps.fetch).toHaveBeenCalledOnce();
+  });
+
+  it('drops the map when, meanwhile, something here changed or was saved', async () => {
+    let free = true;
+    let etag = '"old"';
+    const run = async (meanwhile: () => void) => {
+      let arrive!: () => void;
+      const deps = { fetch: () => new Promise<Saved>((res) => (arrive = () => res(saved))), shownEtag: () => etag, free: () => free, takeOver: vi.fn() };
+      stop = watchOutsideChanges(deps);
+      fire('focus');
+      meanwhile();
+      arrive();
+      await settle();
+      stop();
+      return deps.takeOver.mock.calls.length;
+    };
+    expect(await run(() => {})).toBe(1);
+    expect(await run(() => (free = false))).toBe(0);
+    free = true;
+    expect(await run(() => (etag = '"saved here"'))).toBe(0);
+  });
+
+  it('does not look while the page is hidden', async () => {
+    const deps = setup();
+    const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+    await settle();
+    expect(deps.fetch).not.toHaveBeenCalled();
+    hidden.mockRestore();
+    document.dispatchEvent(new Event('visibilitychange'));
+    await settle();
+    expect(deps.fetch).toHaveBeenCalledOnce();
+  });
+
+  it('makes up for a look it had to skip, once the cursor leaves the text field', async () => {
+    const field = document.body.appendChild(document.createElement('textarea'));
+    const deps = setup();
+    field.focus();
+    fire('focus');
+    await settle();
+    expect(deps.fetch).not.toHaveBeenCalled();
+    field.blur();
+    await settle();
+    expect(deps.takeOver).toHaveBeenCalledOnce();
+    // Nothing was skipped this time: leaving a field is no reason to look.
+    field.focus();
+    field.blur();
+    await settle();
+    expect(deps.fetch).toHaveBeenCalledOnce();
+    field.remove();
   });
 });

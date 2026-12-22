@@ -94,8 +94,8 @@ gemini mcp add --scope user --transport http -H 'Authorization: Bearer $SKETCHMA
 What an AI app can do:
 
 - **Read:** list the maps, search topics and notes in all of them, and read a map or one branch as an outline.
-- **Make and change:** make a map from an outline; add, change, move and remove topics, with notes, priority, markers and importance. It cannot delete a map, add images, or change the theme or a topic's text width.
-- **Take back:** the map is copied before every change an AI makes. Ask it to "list the backups of this map" and "restore v12". The newest 50 are kept, and the first of each day for 30 days. Deleting a map deletes its backups.
+- **Make and change:** make a map from an outline; add, change, move and remove topics, with notes, priority, markers and importance. It cannot delete a map, see or add images, or change the theme or a topic's text width.
+- **Take back:** the map is copied before every change an AI makes. Ask it to "list the backups of this map" and "restore v12". The newest 50 are kept, and besides them the newest 100 of the versions you saved yourself, so a long AI session cannot push out your own work. Deleting a map deletes its backups.
 
 Good to know:
 

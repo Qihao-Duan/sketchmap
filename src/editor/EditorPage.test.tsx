@@ -2749,13 +2749,61 @@ describe('A map changed elsewhere, by an AI app say', () => {
   });
 
   it('waits while a change here is unsaved: the save then asks, as before', async () => {
-    const api = serving();
+    const api = fakeApi({ getMap: vi.fn(async () => ({ map: theirs, etag: '"theirs"' })), saveMap: vi.fn(async () => { throw new ApiError(409, 'changed'); }) });
     mount(api, alpha);
-    keydown({ key: '1', metaKey: true });
-    keydown({ key: 'Tab' });
+    paste('Mine');
+    expect(container.querySelector('textarea.inline-editor')).toBeNull();
     await comeBack();
     expect(api.getMap).not.toHaveBeenCalled();
-    expect(shown()).not.toContain('ai00000001');
+    await advance(1000);
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+    await comeBack();
+    expect([vi.mocked(api.getMap).mock.calls.length, shown().includes('ai00000001')]).toEqual([0, false]);
+  });
+
+  it('never swallows an image that finishes uploading at the same moment', async () => {
+    const uploads = deferredUploads();
+    let arrive!: () => void;
+    const api = fakeApi({
+      uploadImage: uploads.uploadImage,
+      getMap: vi.fn(() => new Promise<{ map: MindMap; etag: string }>((res) => (arrive = () => res({ map: theirs, etag: '"theirs"' })))),
+      saveMap: vi.fn(async () => { throw new ApiError(409, 'changed'); }),
+    });
+    vi.mocked(prepareImage).mockResolvedValue({ blob: new Blob(['x'], { type: 'image/png' }), width: 40, height: 20 });
+    mount(api, alpha);
+    await chooseImage(new File(['x'], 'a.png', { type: 'image/png' }));
+    await comeBack();
+    await act(async () => {
+      uploads.releases[0]();
+      arrive();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(container.querySelector('image.topic-image')).not.toBeNull();
+    // Whichever came first, the image is saved: on their version when that is shown, else on the old one, which asks.
+    await advance(1000);
+    const [saved, etag] = vi.mocked(api.saveMap).mock.calls[0];
+    expect([!!saved.root.image, etag === '"theirs"']).toEqual([true, saved.root.children.length === 2]);
+  });
+
+  it('does not move the view, even when it takes the selected topic away or folds it in', async () => {
+    const deep = (more: Partial<MapNode>, children: MapNode[]): MindMap => ({ ...map, root: { ...map.root, children: [
+      { id: 'child00001', text: 'A first topic of some length', ...more, children },
+      { id: 'child00009', text: 'Another', children: [] },
+    ] } });
+    const kid: MapNode = { id: 'child00002', text: 'A second topic of some length', children: [{ id: 'child00003', text: 'A third topic, far to the right', children: [] }] };
+    const rect = vi.spyOn(SVGElement.prototype, 'getBoundingClientRect').mockReturnValue({ x: 0, y: 0, width: 500, height: 400, top: 0, left: 0, right: 500, bottom: 400, toJSON: () => ({}) } as DOMRect);
+    for (const after of [deep({ collapsed: true }, [kid]), deep({}, [])]) {
+      mount(serving('"theirs"', { ...after, version: 7 }), deep({}, [kid]));
+      // Selecting redraws the topic, so it is looked up again for the second event.
+      const hit = () => container.querySelector('g.topic[data-id="child00003"] rect.hit')!;
+      for (const type of ['pointerdown', 'pointerup']) act(() => void hit().dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons: type === 'pointerdown' ? 1 : 0 })));
+      for (let i = 0; i < 2; i++) act(() => void container.querySelector('.canvas')!.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaX: 300, deltaY: 0 })));
+      const view = container.querySelector('g.world')!.getAttribute('transform');
+      await comeBack();
+      expect(shown()).not.toContain('child00003');
+      expect(container.querySelector('g.world')!.getAttribute('transform')).toBe(view);
+    }
+    rect.mockRestore();
   });
 
   it('is dropped when the user changed something while it was being fetched', async () => {
