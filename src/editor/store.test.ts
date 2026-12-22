@@ -847,3 +847,34 @@ describe('selecting several topics', () => {
     });
   });
 });
+
+describe('a map changed elsewhere (by an AI app) and taken over', () => {
+  const theirs = (): MindMap => ({
+    ...base(), version: 5,
+    root: { id: 'r', text: 'Root', children: [{ id: 'a', text: 'A, changed', children: [] }, { id: 'n', text: 'New', children: [] }] },
+  });
+
+  it('is one undo step, and is not saved back', () => {
+    const before = reduce(initEditor(base()), { type: 'select', id: 'a' });
+    let s = reduce(before, { type: 'takeOver', map: theirs() });
+    expect([texts(s), s.map.version, s.selectedId, s.past.length, s.revision]).toEqual([['A, changed', 'New'], 5, 'a', 1, before.revision]);
+    s = reduce(s, { type: 'undo' });
+    // Undoing it is the user's change, so that one is saved.
+    expect([texts(s), s.revision]).toEqual([['A'], before.revision + 1]);
+    expect(texts(reduce(s, { type: 'redo' }))).toEqual(['A, changed', 'New']);
+  });
+
+  it('keeps nothing selected, and falls back to the central topic when the selected one is gone', () => {
+    const none = reduce(initEditor(base()), { type: 'selectMany', ids: [] });
+    expect(reduce(none, { type: 'takeOver', map: theirs() }).selectedId).toBeNull();
+    const gone = reduce(initEditor(base()), { type: 'select', id: 'a1' });
+    expect(reduce(gone, { type: 'takeOver', map: theirs() }).selectedId).toBe('r');
+  });
+
+  it('makes no undo step when only the version differs, and does nothing while a topic is being typed', () => {
+    const s = reduce(reduce(initEditor(base()), { type: 'takeOver', map: { ...base(), version: 9 } }), { type: 'select', id: 'a' });
+    expect([s.past.length, s.map.version]).toEqual([0, 9]);
+    const typing = reduce(s, { type: 'startEdit' });
+    expect(reduce(typing, { type: 'takeOver', map: theirs() })).toBe(typing);
+  });
+});

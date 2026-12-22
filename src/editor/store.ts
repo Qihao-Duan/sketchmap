@@ -47,6 +47,8 @@ export type EditorAction =
   | { type: 'redo' }
   | { type: 'serverSaved'; map: MindMap }
   | { type: 'replaceMap'; map: MindMap; dirty: boolean }
+  /** The stored map was changed elsewhere (by an AI app, say) while nothing here was unsaved: show it, as one undo step. */
+  | { type: 'takeOver'; map: MindMap }
   | { type: 'setLayout'; layout: LayoutKind }
   | { type: 'pasteNodes'; nodes: MapNode[] }
   | { type: 'replaceRoot'; root: MapNode }
@@ -464,6 +466,15 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
         ...state,
         map: { ...state.map, version: action.map.version, updatedAt: action.map.updatedAt, title: action.map.title },
       };
+
+    case 'takeOver': {
+      if (state.editing) return state;
+      const { version, updatedAt, title } = action.map;
+      const same = JSON.stringify([action.map.layout, action.map.root]) === JSON.stringify([state.map.layout, state.map.root]);
+      if (same) return { ...state, map: { ...state.map, version, updatedAt, title } };
+      // It is stored already: `revision` stays, so nothing is saved. Undoing it is a change, and is.
+      return { ...commit(state, action.map, survivingSelection(action.map, state)), revision: state.revision };
+    }
 
     case 'replaceMap':
       return { ...initEditor(action.map), revision: state.revision + (action.dirty ? 1 : 0) };

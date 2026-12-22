@@ -30,6 +30,7 @@ import { shownSides, stepSibling, type Drop } from './reorder';
 import { LinkPrompt } from './LinkPrompt';
 import { navigate } from './navigate';
 import { OutlinePanel } from './OutlinePanel';
+import { watchOutsideChanges } from './outsideChanges';
 import { pictureSize } from './pictureSize';
 import { editorReducer, initEditor, selectedIds, type EditorAction } from './store';
 import { heldTopics, holdTopics, watchClipboard } from './topicClipboard';
@@ -42,6 +43,7 @@ const DETAILS_KEY = 'sketchmap:details';
 const NOT_PASTED = 'Not pasted: no topic is selected. Click the topic the pasted topics should go under, then paste again.';
 const notCopied = (cut: boolean) =>
   `Not ${cut ? 'cut' : 'copied'}: the browser did not let this page write to the clipboard.${cut ? ' Nothing was removed.' : ''}`;
+const CHANGED_ELSEWHERE = 'This map was changed outside this tab, and now shows that. Undo takes it back.';
 const isNotCopied = (notice: string | null) => notice === notCopied(false) || notice === notCopied(true);
 const imagesLeft = (n: number) =>
   `${n} image${n === 1 ? ' was' : 's were'} not pasted: an image stays with the map it was added to. Add ${n === 1 ? 'it' : 'them'} here again.`;
@@ -62,13 +64,16 @@ export function Editor({ initial, etag, api, measureFactory = canvasMeasure, sto
    * Set by an undo or a redo that has a step to take, until the next change the user makes: the canvas
    * then stays where it is (see where the view follows the selection, below). It holds the topics that
    * were selected before the step. What is no change of the user's does not end it: a save coming back
-   * (here), an image that finishes uploading (which goes to `send` itself).
+   * (here), an image that finishes uploading (which goes to `send` itself). A map changed elsewhere and
+   * taken over holds the view too, the central topic included: the user did not ask to go anywhere.
    */
   const holdView = useRef<Set<string> | null>(null);
   const dispatch = useCallback((action: EditorAction) => {
     const now = stateRef.current;
     if (action.type === 'undo' || action.type === 'redo') {
       if ((action.type === 'undo' ? now.past : now.future).length) holdView.current = new Set(selectedIds(now));
+    } else if (action.type === 'takeOver') {
+      holdView.current = new Set([...selectedIds(now), action.map.root.id]);
     } else if (action.type !== 'serverSaved') {
       holdView.current = null;
     }
@@ -202,6 +207,24 @@ export function Editor({ initial, etag, api, measureFactory = canvasMeasure, sto
       window.removeEventListener('beforeunload', onBeforeUnload);
     };
   }, [saver]);
+
+  // Back on this page: show what was changed elsewhere meanwhile, by an AI app through the connector, say.
+  useEffect(
+    () =>
+      watchOutsideChanges({
+        fetch: () => api.getMap(initial.id),
+        shownEtag: () => saver.currentEtag,
+        free: () => saver.idle && !stateRef.current.editing && !modalRef.current,
+        takeOver: (saved) => {
+          if (!saver.rebase(saved.etag)) return;
+          const now = stateRef.current.map;
+          const news = JSON.stringify([now.layout, now.root]) !== JSON.stringify([saved.map.layout, saved.map.root]);
+          dispatch({ type: 'takeOver', map: saved.map });
+          if (news) setNotice(CHANGED_ELSEWHERE);
+        },
+      }),
+    [api, initial.id, saver, dispatch],
+  );
 
   // Load font subsets when new characters appear, then measure again with the real font.
   const chars = useMemo(() => [...new Set(allText(state.map.root))].sort().join(''), [state.map.root]);

@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type APIRequestContext, type Page } from '@playwright/test';
 
 /** On the sign-in page: gets in with the owner key. */
 export async function enterOwnerKey(page: Page): Promise<void> {
@@ -40,3 +40,15 @@ export async function settled(page: Page): Promise<void> {
     .toBe(true);
 }
 
+
+/** Calls a tool of the connector, as an AI app does, and returns its answer. */
+export async function callTool(request: APIRequestContext, name: string, args: Record<string, unknown>): Promise<string> {
+  const res = await request.post('/mcp', {
+    headers: { Authorization: 'Bearer e2e-connector-key-0123456789abcdef', Accept: 'application/json, text/event-stream' },
+    data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
+  });
+  expect(res.status()).toBe(200);
+  const { result } = JSON.parse(/^data: (.*)$/m.exec(await res.text())![1]);
+  expect(result.isError, result.content[0].text).toBeFalsy();
+  return result.content[0].text;
+}

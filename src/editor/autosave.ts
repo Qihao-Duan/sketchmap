@@ -89,6 +89,21 @@ export class Autosaver {
     else this.setStatus('saved');
   }
 
+  /**
+   * The stored map was changed elsewhere, and the editor is about to show it: save the next change on that
+   * version. Refused (false) while anything here is unsaved: that save has to find out, and ask.
+   */
+  rebase(etag: string): boolean {
+    if (!this.idle) return false;
+    this.etag = etag;
+    return true;
+  }
+
+  /** Whether everything is saved. */
+  get idle(): boolean {
+    return this.status === 'saved' && !this.latest && !this.inFlight;
+  }
+
   dispose(): void {
     if (this.timer) this.deps.clearTimer(this.timer);
     this.timer = null;

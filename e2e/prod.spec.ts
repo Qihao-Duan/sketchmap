@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { makeZip } from '../src/test/zipFixture';
 import { PNG_2x2 } from './fixtures/pixel';
-import { openNewMap, settled } from './helpers';
+import { callTool, openNewMap, settled } from './helpers';
 
 test('the production build works under its strict CSP: editor, PNG export and view', async ({ page }) => {
   const violations: string[] = [];
@@ -185,4 +185,13 @@ test('the theme picker sets the look of the whole site: the list, the editor and
   } finally {
     await page.request.put('/api/settings', { headers: { Authorization: 'Bearer dev-owner-key' }, data: { theme: 'light' } });
   }
+});
+
+test('the connector works in the built Worker, and only with its key', async ({ page, request }) => {
+  const made = await callTool(request, 'create_map', { title: 'Made by an AI', outline: '- One\n  > a note\n- 🔴 Two' });
+  const id = /\/m\/([\w-]{21})/.exec(made)![1];
+  await page.goto(`/m/${id}`);
+  await expect(page.locator('g.topic')).toHaveCount(3);
+  expect((await request.post('/mcp', { data: {} })).status()).toBe(401);
+  expect((await request.get('/.well-known/oauth-protected-resource')).status()).toBe(404);
 });

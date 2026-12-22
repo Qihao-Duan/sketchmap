@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { makeZip } from '../src/test/zipFixture';
 import { PNG_2x2 } from './fixtures/pixel';
 import { seal, SESSION_COOKIE } from '../worker/session';
-import { enterOwnerKey, openNewMap, settled } from './helpers';
+import { callTool, enterOwnerKey, openNewMap, settled } from './helpers';
 
 // The same sandbox Notion puts on a generic /embed iframe (observed on a public notion.site page, 2026-11-12).
 const NOTION_SANDBOX =
@@ -1772,4 +1772,33 @@ test('a Google session (no owner key) lists, creates, saves and deletes maps, an
   await expect(page.getByRole('link', { name: 'Sign in with Google' })).toBeVisible();
   await page.goto(`/e/${id}`);
   await expect(page.getByRole('link', { name: 'Sign in with Google' })).toHaveAttribute('href', `/auth/google?next=%2Fe%2F${id}`);
+});
+
+test('an AI app changes a map that is open: coming back to the tab shows it, undo takes it back, and the next edit saves', async ({ page, request }) => {
+  const id = await openNewMap(page);
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('By hand');
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('save-status')).toHaveText('Saved', { timeout: 10_000 });
+  await settled(page);
+  const view = await page.locator('g.world').getAttribute('transform');
+
+  const outline = await callTool(request, 'read_map', { map_id: id });
+  const target = /\[#([\w-]+)\] By hand/.exec(outline)![1];
+  await callTool(request, 'add_topics', { map_id: id, target_id: target, outline: '- From the AI\n  > with a note' });
+  await expect(page.locator('g.topic')).toHaveCount(2);
+  // A page of a test browser never loses the window's focus, so the event is sent by hand.
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.locator('g.topic')).toHaveCount(3);
+  await expect(page.getByText('changed outside this tab')).toBeVisible();
+  expect(await page.locator('g.world').getAttribute('transform')).toBe(view);
+
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(page.locator('g.topic')).toHaveCount(2);
+  await expect.poll(() => callTool(request, 'read_map', { map_id: id })).not.toContain('From the AI');
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expect(page.locator('g.topic')).toHaveCount(3);
+  await expect.poll(() => callTool(request, 'read_map', { map_id: id })).toContain('From the AI');
+  await expect(page.getByTestId('save-status')).toHaveText('Saved');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
 });

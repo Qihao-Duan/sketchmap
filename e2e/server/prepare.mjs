@@ -26,6 +26,7 @@ writeFileSync(
   [
     // Test values only: none of these opens anything outside the test servers.
     'OWNER_KEY=dev-owner-key',
+    'MCP_KEY=e2e-connector-key-0123456789abcdef',
     ...(google ? ['GOOGLE_CLIENT_ID=e2e-client.apps.googleusercontent.com', 'GOOGLE_CLIENT_SECRET=e2e-client-secret', 'OWNER_EMAILS=owner@e2e.example'] : []),
     '',
   ].join('\n'),

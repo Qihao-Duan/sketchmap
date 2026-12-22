@@ -231,3 +231,22 @@ describe('Autosaver', () => {
     expect(t.deps.save).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('rebase(): the stored map was changed elsewhere', () => {
+  it('saves the next change on the new version, and is refused while anything is unsaved', async () => {
+    vi.useFakeTimers();
+    let release!: () => void;
+    const t = setup((map) => new Promise<Saved>((res) => (release = () => res({ map, etag: '"mine"' }))));
+    expect([t.saver.rebase('"theirs"'), t.saver.currentEtag]).toEqual([true, '"theirs"']);
+    t.saver.schedule(mapWith('a'));
+    expect(t.saver.rebase('"later"')).toBe(false); // waiting
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(vi.mocked(t.deps.save).mock.calls[0][1]).toBe('"theirs"');
+    expect(t.saver.rebase('"later"')).toBe(false); // on its way
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.saver.currentEtag).toBe('"mine"');
+    expect(t.saver.rebase('"later"')).toBe(true);
+    vi.useRealTimers();
+  });
+});

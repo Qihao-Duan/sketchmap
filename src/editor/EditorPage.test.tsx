@@ -2705,3 +2705,83 @@ describe('Editor: moving topics among their siblings', () => {
     expect(after.root.children[1].text).toBe('First line Second line');
   });
 });
+
+describe('A map changed elsewhere, by an AI app say', () => {
+  const alpha: MindMap = { ...map, root: { ...map.root, children: [{ id: 'child00001', text: 'Alpha', children: [] }] } };
+  const theirs: MindMap = { ...alpha, version: 7, root: { ...alpha.root, children: [...alpha.root.children, { id: 'ai00000001', text: 'From the AI', children: [] }] } };
+  const shown = () => [...container.querySelectorAll('g.topic')].map((g) => g.getAttribute('data-id'));
+  const notice = () => container.textContent!.includes('changed outside this tab');
+  const comeBack = async () => {
+    act(() => void window.dispatchEvent(new Event('focus')));
+    await advance(0);
+  };
+  const serving = (etag = '"theirs"', m = theirs) => fakeApi({ getMap: vi.fn(async () => ({ map: m, etag })) });
+
+  it('is shown when the user comes back to the tab, without moving the view or saving anything', async () => {
+    const api = serving();
+    mount(api, alpha);
+    const view = container.querySelector('g.world')!.getAttribute('transform');
+    expect(shown()).not.toContain('ai00000001');
+    await comeBack();
+    expect(shown()).toContain('ai00000001');
+    expect([notice(), container.querySelector('g.world')!.getAttribute('transform')]).toEqual([true, view]);
+    await advance(5000);
+    expect(api.saveMap).not.toHaveBeenCalled();
+  });
+
+  it('is what the next change is saved on, and one undo takes it back', async () => {
+    const api = serving();
+    mount(api, alpha);
+    await comeBack();
+    keydown({ key: 'z', metaKey: true });
+    expect(shown()).not.toContain('ai00000001');
+    await advance(1000);
+    const [saved, etag] = vi.mocked(api.saveMap).mock.calls[0];
+    expect([saved.root.children.length, etag]).toEqual([1, '"theirs"']);
+  });
+
+  it('is not looked at again while it is the version shown, also when the server marks its tag as weak', async () => {
+    for (const etag of ['"e1"', 'W/"e1"']) {
+      mount(serving(etag), alpha);
+      await comeBack();
+      expect([shown().includes('ai00000001'), notice()]).toEqual([false, false]);
+    }
+  });
+
+  it('waits while a change here is unsaved: the save then asks, as before', async () => {
+    const api = serving();
+    mount(api, alpha);
+    keydown({ key: '1', metaKey: true });
+    keydown({ key: 'Tab' });
+    await comeBack();
+    expect(api.getMap).not.toHaveBeenCalled();
+    expect(shown()).not.toContain('ai00000001');
+  });
+
+  it('is dropped when the user changed something while it was being fetched', async () => {
+    let arrive!: () => void;
+    const api = fakeApi({ getMap: vi.fn(() => new Promise<{ map: MindMap; etag: string }>((res) => (arrive = () => res({ map: theirs, etag: '"theirs"' })))) });
+    mount(api, alpha);
+    await comeBack();
+    keydown({ key: 'Tab' });
+    arrive();
+    await advance(0);
+    expect(shown()).not.toContain('ai00000001');
+  });
+
+  it('waits while the cursor is in a text field', async () => {
+    const api = serving();
+    mount(api, alpha);
+    const note = container.querySelector('.details textarea') as HTMLTextAreaElement;
+    act(() => note.focus());
+    await comeBack();
+    expect(api.getMap).not.toHaveBeenCalled();
+  });
+
+  it('says nothing when it cannot be fetched', async () => {
+    const api = fakeApi({ getMap: vi.fn(async () => { throw new ApiError(0, 'offline'); }) });
+    mount(api, alpha);
+    await comeBack();
+    expect([shown(), notice(), container.textContent!.includes('offline')]).toEqual([['root000001', 'child00001'], false, false]);
+  });
+});
