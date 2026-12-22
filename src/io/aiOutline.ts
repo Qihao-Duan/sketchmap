@@ -8,7 +8,7 @@
 //     - [#mm02ksLp1x] Subtopic {highlight}
 
 import type { MapNode } from '../shared/types';
-import { newNodeId } from '../model/ids';
+import { newNodeId, NODE_ID_LENGTH } from '../model/ids';
 import { countDescendants, levelsBelow } from '../model/tree';
 import { hangItems, MAX_OUTLINE_DEPTH, outlineItems, PRIORITY_MARK, readDecorations, type OutlineItem } from './markdown';
 
@@ -52,7 +52,6 @@ interface Body extends Pick<MapNode, 'text' | 'priority' | 'emoji' | 'emphasis'>
 }
 
 const AS_TEXT = 'If it belongs to the text itself, write the text as {text:"…"}, a JSON string.';
-const ID_LENGTH = newNodeId().length;
 
 /**
  * Reads what stands after the bullet of a topic's line. `done`: a ticked checkbox stood before it.
@@ -63,7 +62,7 @@ function readBody(raw: string, known: ReadonlySet<string>, done = false): Body {
   let body = raw.trim();
   const id = ID.exec(body);
   if (id && known.has(id[1])) body = body.slice(id[0].length);
-  else if (id && id[1].length === ID_LENGTH) throw new OutlineError(`"[#${id[1]}]" is not the id of a topic of this map. Leave ids out when writing topics: new ones get their own. ${AS_TEXT}`);
+  else if (id && id[1].length === NODE_ID_LENGTH) throw new OutlineError(`"[#${id[1]}]" is not the id of a topic of this map. Leave ids out when writing topics: new ones get their own. ${AS_TEXT}`);
   const box = CHECKBOX.exec(body);
   if (box) {
     body = body.slice(box[0].length);
