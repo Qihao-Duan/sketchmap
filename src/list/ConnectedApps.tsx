@@ -12,18 +12,22 @@ const when = (iso: string) => new Date(iso).toLocaleString();
 export function ConnectedApps({ api, onError }: Props) {
   const [apps, setApps] = useState<ConnectedApp[]>([]);
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const refresh = useCallback(() => api.listApps().then(setApps, onError), [api, onError]);
   useEffect(() => {
     void refresh();
   }, [refresh]);
 
   const disconnect = async (id: string) => {
+    setBusy(true);
     try {
       await api.disconnectApp(id);
       setConfirmId(null);
       await refresh();
     } catch (e) {
       onError(e);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -42,7 +46,7 @@ export function ConnectedApps({ api, onError }: Props) {
               {confirmId === a.id ? (
                 <>
                   <span>End its access?</span>
-                  <button type="button" className="danger" onClick={() => void disconnect(a.id)}>Disconnect</button>
+                  <button type="button" className="danger" disabled={busy} onClick={() => void disconnect(a.id)}>Disconnect</button>
                   <button type="button" onClick={() => setConfirmId(null)}>Keep</button>
                 </>
               ) : (

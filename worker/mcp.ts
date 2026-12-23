@@ -14,6 +14,7 @@ import * as T from '../src/model/tree';
 import { parseRich } from '../src/shared/rich';
 import { MapValidationError, parseMindMap } from '../src/shared/schema';
 import { LIMITS, MARKERS, type BranchSide, type MapNode, type MindMap } from '../src/shared/types';
+import { writeSoon } from './again';
 import { bearer, sameKey } from './auth';
 import { deleteBackups, dropOldBackups, keepBackup, listBackups, readBackup } from './backups';
 import { hasPass, signInHint } from './connect';
@@ -146,8 +147,9 @@ async function edit(map: string, tool: string, env: Env, origin: string, change:
     T.settleSides(next.root);
     if (JSON.stringify([next.layout, next.root]) === before) return 'Nothing to change: the map already is like that.';
     mustFit(next);
-    await keepBackup(id, json, { version, at: new Date().toISOString(), before: tool, topics: count, own: savedByUser(stored) }, env);
-    if (!(await storeOver(stored, next, env, 'ai'))) continue;
+    // An AI may make several changes in a second, or at the same time.
+    await writeSoon(() => keepBackup(id, json, { version, at: new Date().toISOString(), before: tool, topics: count, own: savedByUser(stored) }, env));
+    if (!(await writeSoon(() => storeOver(stored, next, env, 'ai')))) continue;
     try {
       await dropOldBackups(id, env);
     } catch (e) {

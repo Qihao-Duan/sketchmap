@@ -86,6 +86,38 @@ describe('the connector: who gets in', () => {
   });
 });
 
+describe('changes in quick succession', () => {
+  const tooSoon = () => new Error('put: Reduce your concurrent request rate for the same object. (10058)');
+
+  it('waits and tries again when the storage refuses a write so soon after the last, and makes the change once', async () => {
+    const id = await sample();
+    const real = E.MAPS.put.bind(E.MAPS);
+    const refused = new Set<string>();
+    const put = vi.spyOn(E.MAPS, 'put').mockImplementation((async (key: string, ...rest: [never, never]) => {
+      if (!refused.has(key)) { refused.add(key); throw tooSoon(); } // each key once: the backup, then the map
+      return real(key, ...rest);
+    }) as never);
+    await ok('add_topics', { map_id: id, target_id: 'a', outline: '- New' });
+    put.mockRestore();
+    expect([...refused].map((k) => k.split('/')[0])).toEqual(['backups', 'maps']);
+    expect(texts((await stored(id)).root)).toEqual(['Plan', ['Alpha', ['One'], ['Two'], ['New']], ['Beta']]);
+  });
+
+  it('does not try again after another failure: the write may have been made', async () => {
+    const id = await sample();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const real = E.MAPS.put.bind(E.MAPS);
+    vi.spyOn(E.MAPS, 'put').mockImplementation((async (key: string, ...rest: [never, never]) => {
+      const done = await real(key, ...rest);
+      if (key.startsWith('maps/')) throw new Error('connection lost');
+      return done;
+    }) as never);
+    await fails('add_topics', { map_id: id, target_id: 'a', outline: '- New' });
+    vi.restoreAllMocks();
+    expect(texts((await stored(id)).root)).toEqual(['Plan', ['Alpha', ['One'], ['Two'], ['New']], ['Beta']]);
+  });
+});
+
 describe('the connector: what it offers', () => {
   it('starts with each protocol version clients use, and explains itself', async () => {
     for (const protocolVersion of ['2025-03-26', '2025-06-18', '2025-11-25']) {

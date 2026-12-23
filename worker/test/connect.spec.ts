@@ -222,6 +222,17 @@ describe('trading the code for a pass', () => {
     expect(await failure(await trade(client, code))).toEqual([400, 'invalid_grant']);
   });
 
+  it('still hands over the pass when the storage kept it but said it failed', async () => {
+    const client = await newClient();
+    const code = await allow(client);
+    const real = E.MAPS.put.bind(E.MAPS);
+    vi.spyOn(E.MAPS, 'put').mockImplementationOnce((async (key: string, ...rest: [never, never]) => { await real(key, ...rest); throw new Error('connection lost'); }) as never);
+    const res = await trade(client, code);
+    vi.restoreAllMocks();
+    expect(res.status).toBe(200);
+    expect(await status(((await res.json()) as { access_token: string }).access_token)).toBe(200);
+  });
+
   it('needs the app that asked, its secret, and the same address', async () => {
     const client = await newClient();
     const other = await newClient('Other');
@@ -281,6 +292,18 @@ describe('storage that is not as it should be', () => {
     const c = (await (await E.MAPS.get(key))!.json()) as object;
     await E.MAPS.put(key, JSON.stringify({ ...c, usedAt: 'x' }));
     expect(await status(pass)).toBe(401);
+  });
+
+  it('the list is shown when what ran out can’t be deleted', async () => {
+    await connect('Old');
+    later(91 * DAY);
+    await connect('New');
+    const old = await newClient();
+    await allow(old);
+    later(20 * 60_000);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(E.MAPS, 'delete').mockRejectedValue(new Error('storage is busy'));
+    expect((await apps()).map((a) => a.name)).toEqual(['New']);
   });
 
   it('an app is still allowed when the clean-up fails', async () => {

@@ -47,6 +47,17 @@ describe('ConnectedApps', () => {
     expect(rows().map((r) => r.querySelector('.title')!.textContent)).toEqual(['Claude']);
   });
 
+  it('takes one press: the button rests while the server is asked', async () => {
+    let answer = () => {};
+    const { api } = await render([codex], () => new Promise<void>((done) => { answer = done; }));
+    await click(rows()[0], 'Disconnect…');
+    await click(rows()[0], 'Disconnect');
+    await click(rows()[0], 'Disconnect');
+    expect(api.disconnectApp).toHaveBeenCalledTimes(1);
+    await act(async () => answer());
+    expect(rows()).toHaveLength(0);
+  });
+
   it('keeps the app in the list and reports it when disconnecting fails', async () => {
     const error = new Error('offline');
     const { onError } = await render([codex], async () => { throw error; });

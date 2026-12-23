@@ -13,6 +13,7 @@
 
 import { newMapId } from '../src/model/ids';
 import { answerUrl, clientId, isOurs, readClientId, readConnectRequest, readRedirect, SCOPE } from '../src/shared/connect';
+import { writeSoon } from './again';
 import { sameKey, type Who } from './auth';
 import { allowedEmails, googleEnabled } from './google';
 import { API_HEADERS, errorResponse, json, readCapped } from './http';
@@ -74,21 +75,6 @@ const store = (id: string, connection: Connection, env: Env, etag?: string) =>
     httpMetadata: { contentType: 'application/json' },
   });
 
-/**
- * The same, for a write that may come moments after another to the same connection: the app collects its pass
- * as soon as the owner has pressed Allow, and R2 takes one write a second per key and refuses the next (429).
- */
-async function storeSoon(...args: Parameters<typeof store>): ReturnType<typeof store> {
-  for (let left = 2; ; left--) {
-    try {
-      return await store(...args);
-    } catch (e) {
-      if (left === 0) throw e;
-      await new Promise((resolve) => setTimeout(resolve, 1100));
-    }
-  }
-}
-
 /** Every connection in use. Those that ran out are deleted on the way. */
 async function connections(env: Env): Promise<Array<Connection & { id: string }>> {
   const out: Array<Connection & { id: string }> = [];
@@ -99,7 +85,7 @@ async function connections(env: Env): Promise<Array<Connection & { id: string }>
       const id = key.slice(FOLDER.length, -'.json'.length);
       const found = await load(id, env);
       if (!found) continue;
-      if (expired(found.connection)) await env.MAPS.delete(key);
+      if (expired(found.connection)) await env.MAPS.delete(key).catch((e) => console.error(e));
       else if (found.connection.pass) out.push({ id, ...found.connection });
     }
     cursor = page.truncated ? page.cursor : undefined;
@@ -215,8 +201,11 @@ async function token(request: Request, env: Env): Promise<Response> {
 
   const pass = secret();
   const { code: _spent, ...rest } = found.connection;
-  const kept = await storeSoon(code.id, { ...rest, usedAt: new Date().toISOString(), pass: await print(pass, 'pass', env) }, env, found.etag);
-  if (!kept) return used(); // another request was first, or the app was disconnected
+  const connected = { ...rest, usedAt: new Date().toISOString(), pass: await print(pass, 'pass', env) };
+  // The app comes for its pass moments after Allow wrote the connection.
+  const kept = await writeSoon(() => store(code.id, connected, env, found.etag), true);
+  // Not kept: another request was first, or the app was disconnected. Or an earlier try was kept after all.
+  if (!kept && (await load(code.id, env))?.connection.pass !== connected.pass) return used();
   return json({ access_token: `sm_${code.id}.${pass}`, token_type: 'Bearer', scope: SCOPE });
 }
 

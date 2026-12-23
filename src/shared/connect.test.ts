@@ -49,6 +49,8 @@ describe('an app’s id', () => {
     expect(readClientId(clientId('x'.repeat(500), [LOCAL]))!.name).toHaveLength(60);
     expect(readClientId(clientId(`${'x'.repeat(59)}😀`, [LOCAL]))!.name).toBe('x'.repeat(59));
     expect(readClientId(clientId('\u3164\u2800\u115F\u1160\uFFA0', [LOCAL]))!.name).toBe('An app without a name'); // letters that show as nothing
+    for (const blank of ['\uFE0F', '\u034F', '\u17B4', '\u{E0100}', '\u0301\u0301']) expect(readClientId(clientId(blank, [LOCAL]))!.name).toBe('An app without a name');
+    for (const name of ['❤️', '名', 'ไทย', '5']) expect(readClientId(clientId(name, [LOCAL]))!.name).toBe(name);
     expect(readClientId(clientId(`Co${'\u0301'.repeat(40)}dex`, [LOCAL]))!.name).toBe('Co\u0301\u0301dex'); // marks piled up over the lines around
     expect(readClientId(clientId('\u0000', [LOCAL]))!.name).toBe('An app without a name');
   });
