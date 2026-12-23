@@ -8,6 +8,8 @@ describe('parseRoute', () => {
     [`/e/${id}`, { name: 'editor', id }],
     [`/m/${id}`, { name: 'view', id }],
     [`/m/${id}/`, { name: 'view', id }],
+    ['/connect', { name: 'connect' }],
+    ['/connect/x', { name: 'notFound' }],
     ['/m/short', { name: 'notFound' }],
     ['/x', { name: 'notFound' }],
   ])('%s', (path, route) => {

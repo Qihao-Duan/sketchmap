@@ -12,6 +12,16 @@ export interface Saved {
   etag: string;
 }
 
+/** An AI app the owner let in to the connector. */
+export interface ConnectedApp {
+  id: string;
+  name: string;
+  /** The host it was answered at: this computer, or the app's own service. */
+  where: string;
+  madeAt: string;
+  usedAt: string;
+}
+
 export interface ApiClient {
   listMaps(): Promise<MapSummary[]>;
   createMap(title?: string): Promise<Saved>;
@@ -21,6 +31,10 @@ export interface ApiClient {
   uploadImage(mapId: string, blob: Blob): Promise<{ key: string }>;
   /** Saves the site's theme (owner only): the list, every editor and every embed use it. */
   saveTheme(theme: SiteTheme): Promise<void>;
+  /** Lets in the AI app that sent the browser to `/connect<query>`; returns the address that takes the answer to it. */
+  allowApp(query: string): Promise<string>;
+  listApps(): Promise<ConnectedApp[]>;
+  disconnectApp(id: string): Promise<void>;
 }
 
 export const GET_RETRY_DELAY_MS = 400;
@@ -80,6 +94,11 @@ export function createApi(
       (await (await request(`${mapPath(mapId)}/images`, { method: 'POST', body: blob, headers: { 'Content-Type': blob.type || 'application/octet-stream' } })).json()) as { key: string },
     saveTheme: async (theme) => {
       await request('/api/settings', { method: 'PUT', body: JSON.stringify({ theme }) });
+    },
+    allowApp: async (query) => ((await (await request('/api/connect', { method: 'POST', body: JSON.stringify({ query }) })).json()) as { to: string }).to,
+    listApps: async () => (await (await request('/api/connections')).json()) as ConnectedApp[],
+    disconnectApp: async (id) => {
+      await request(`/api/connections/${encodeURIComponent(id)}`, { method: 'DELETE' });
     },
   };
 }

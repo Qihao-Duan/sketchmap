@@ -1,5 +1,6 @@
 import { serveAsset } from './assets';
 import { authorize } from './auth';
+import { allowApp, disconnectApp, handleOAuth, listApps } from './connect';
 import { googleEnabled, handleAuth } from './google';
 import { errorResponse, json } from './http';
 import { handleMcp } from './mcp';
@@ -16,7 +17,7 @@ export interface Env {
   GOOGLE_CLIENT_SECRET?: string;
   /** The Google accounts allowed to edit: emails separated by commas or spaces. */
   OWNER_EMAILS?: string;
-  /** The key AI apps connect with (see worker/mcp.ts). A Worker secret of its own; the connector is off while it is not set. */
+  /** Optional: a key for AI apps that can't sign in through the browser (see worker/mcp.ts). A Worker secret of its own. */
   MCP_KEY?: string;
 }
 
@@ -34,6 +35,17 @@ export async function handleApi(request: Request, env: Env): Promise<Response> {
     if (method !== 'PUT') return errorResponse(405, 'Method not allowed');
     if (!(await authorize(request, env))) return errorResponse(401, 'Unauthorized');
     return saveSettings(request, env);
+  }
+  if (parts[1] === 'connect' && parts.length === 2) {
+    if (method !== 'POST') return errorResponse(405, 'Method not allowed');
+    const who = await authorize(request, env);
+    return who ? allowApp(request, env, who) : errorResponse(401, 'Unauthorized');
+  }
+  if (parts[1] === 'connections' && parts.length <= 3) {
+    if (!(await authorize(request, env))) return errorResponse(401, 'Unauthorized');
+    if (method === 'GET' && !parts[2]) return listApps(env);
+    if (method === 'DELETE' && parts[2]) return disconnectApp(parts[2], env);
+    return errorResponse(405, 'Method not allowed');
   }
   if (parts[1] !== 'maps' || parts.length > 4) return errorResponse(404, 'Not found');
   const id = parts[2];
@@ -78,9 +90,14 @@ export default {
         return errorResponse(500, 'Internal error');
       }
     }
-    // An AI app refused at /mcp looks here for a sign-in service. There is none; the app's page, which any
-    // unknown address gets, would look like a broken one.
-    if (url.pathname.startsWith('/.well-known/')) return errorResponse(404, 'Not found');
+    if (url.pathname.startsWith('/.well-known/') || url.pathname === '/oauth' || url.pathname.startsWith('/oauth/')) {
+      try {
+        return await handleOAuth(request, env);
+      } catch (e) {
+        console.error(e);
+        return errorResponse(500, 'Internal error');
+      }
+    }
     if (url.pathname.startsWith('/auth/')) {
       try {
         return await handleAuth(request, env);

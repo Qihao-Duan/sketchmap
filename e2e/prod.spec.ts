@@ -1,7 +1,10 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { expect, test } from '@playwright/test';
 import { makeZip } from '../src/test/zipFixture';
 import { PNG_2x2 } from './fixtures/pixel';
-import { callTool, openNewMap, settled } from './helpers';
+import { callTool, enterOwnerKey, openNewMap, settled } from './helpers';
 
 test('the production build works under its strict CSP: editor, PNG export and view', async ({ page }) => {
   const violations: string[] = [];
@@ -193,5 +196,74 @@ test('the connector works in the built Worker, and only with its key', async ({ 
   await page.goto(`/m/${id}`);
   await expect(page.locator('g.topic')).toHaveCount(3);
   expect((await request.post('/mcp', { data: {} })).status()).toBe(401);
-  expect((await request.get('/.well-known/oauth-protected-resource')).status()).toBe(404);
+});
+
+test('an AI app signs in through the browser, uses the maps, and is disconnected', async ({ page, request, baseURL }) => {
+  const problems: string[] = [];
+  await page.addInitScript(() => {
+    document.addEventListener('securitypolicyviolation', (e) => console.error(`CSP violation: ${e.violatedDirective} ${e.blockedURI}`));
+  });
+  page.on('console', (m) => void (m.text().startsWith('CSP violation') && problems.push(m.text())));
+
+  // The app: it listens on this computer for the answer, as Codex and Claude Code do.
+  const answers: URL[] = [];
+  const app = createServer((req, res) => {
+    const url = new URL(req.url!, 'http://127.0.0.1');
+    if (url.pathname === '/callback') answers.push(url);
+    res.setHeader('Content-Type', 'text/html');
+    res.end('<h1>You can close this window</h1>');
+  });
+  await new Promise<void>((ready) => app.listen(0, '127.0.0.1', ready));
+  const redirect = `http://127.0.0.1:${(app.address() as AddressInfo).port}/callback`;
+  try {
+    // Refused, it follows the signs to the sign-in service and registers.
+    const refused = await request.post('/mcp', { data: {} });
+    const { authorization_servers: [issuer] } = await (await request.get(/resource_metadata="([^"]+)"/.exec(refused.headers()['www-authenticate'])![1])).json();
+    expect(issuer).toBe(baseURL);
+    const service = await (await request.get(`${issuer}/.well-known/oauth-authorization-server`)).json();
+    const { client_id } = await (await request.post(service.registration_endpoint, { data: { client_name: 'Test app', redirect_uris: [redirect] } })).json();
+    const verifier = randomBytes(32).toString('base64url');
+    const ask = (state: string) => `${service.authorization_endpoint}?${new URLSearchParams({
+      response_type: 'code', client_id, redirect_uri: redirect, state, resource: `${issuer}/mcp`,
+      code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
+    })}`;
+
+    // The owner says no first, then yes.
+    const res = await page.goto(ask('one'));
+    expect(res!.headers()['content-security-policy']).toContain("frame-ancestors 'none'");
+    await enterOwnerKey(page);
+    await expect(page.getByRole('heading', { name: 'Let “Test app” use your maps?' })).toBeVisible();
+    await page.getByRole('button', { name: 'Don’t allow' }).click();
+    await expect(page.getByText('You can close this window')).toBeVisible();
+    expect(Object.fromEntries(answers[0].searchParams)).toEqual({ error: 'access_denied', state: 'one', iss: issuer });
+    await page.goto(ask('two'));
+    await page.getByRole('button', { name: 'Allow', exact: true }).click();
+    await expect(page.getByText('You can close this window')).toBeVisible();
+    expect(answers[1].searchParams.get('state')).toBe('two');
+
+    const traded = await request.post(service.token_endpoint, { form: { grant_type: 'authorization_code', code: answers[1].searchParams.get('code')!, client_id, redirect_uri: redirect, code_verifier: verifier } });
+    const { access_token } = await traded.json();
+    const made = await callTool(request, 'create_map', { title: 'Made after signing in', outline: '- One' }, access_token);
+    expect(made).toContain('/m/');
+
+    // On another computer the address is shown, to be carried over by hand.
+    await page.goto(ask('three'));
+    await page.getByLabel('The app runs on another computer').check();
+    await page.getByRole('button', { name: 'Allow', exact: true }).click();
+    await expect(page.getByLabel('Address to paste')).toHaveValue(new RegExp(`^${redirect.replace(/\./g, '\\.')}\\?code=.*state=three`));
+    expect(answers).toHaveLength(2);
+
+    // The list shows the one that came for its pass; disconnecting it ends its access at once.
+    await page.goto('/');
+    const row = page.locator('.apps li');
+    await expect(row).toHaveCount(1);
+    await expect(row).toContainText('Test app');
+    await row.getByRole('button', { name: 'Disconnect…' }).click();
+    await row.getByRole('button', { name: 'Disconnect', exact: true }).click();
+    await expect(row).toHaveCount(0);
+    expect((await request.post('/mcp', { headers: { Authorization: `Bearer ${access_token}` }, data: {} })).status()).toBe(401);
+    expect(problems).toEqual([]);
+  } finally {
+    app.close();
+  }
 });

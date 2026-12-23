@@ -58,7 +58,7 @@ describe('the connector: who gets in', () => {
     for (const headers of [{}, { Authorization: 'Bearer nope' }, { Authorization: `Bearer ${OWNER}` }, { Authorization: KEY }, { 'X-Api-Key': 'nope' }] as Array<Record<string, string>>) {
       const r = await rpc('tools/list', {}, headers);
       expect([r.status, r.json]).toEqual([401, { error: 'Unauthorized' }]);
-      expect(r.headers.get('WWW-Authenticate')).toBe('Bearer');
+      expect(r.headers.get('WWW-Authenticate')).toMatch(/^Bearer .*resource_metadata=/); // how to sign in instead: connect.spec.ts
     }
     expect((await send(`/mcp?key=${KEY}`, { method: 'POST', body: '{}' })).status).toBe(401);
   });
@@ -68,24 +68,17 @@ describe('the connector: who gets in', () => {
     expect((await rpc('tools/list', {}, { 'X-Api-Key': KEY })).status).toBe(200);
   });
 
-  it('is off (404) until MCP_KEY is set, and when it is short or the same as the owner key', async () => {
+  it('takes no key while MCP_KEY is not set, is short, or is the owner key', async () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const long = 'o'.repeat(40);
     for (const e of [{ ...E, MCP_KEY: undefined }, { ...E, MCP_KEY: '' }, { ...E, MCP_KEY: 'short' }, { ...E, OWNER_KEY: long, MCP_KEY: long }]) {
-      expect((await rpc('tools/list', {}, { Authorization: `Bearer ${e.MCP_KEY ?? ''}` }, e)).status).toBe(404);
+      expect((await rpc('tools/list', {}, { Authorization: `Bearer ${e.MCP_KEY ?? ''}` }, e)).status).toBe(401);
     }
     for (const [message] of spy.mock.calls) expect(String(message)).not.toContain(long);
   });
 
   it('does not open the owner API: the connector key is no owner key', async () => {
     expect((await send('/api/maps', { headers: { Authorization: `Bearer ${KEY}` } })).status).toBe(401);
-  });
-
-  it('answers 404, not the app page, where a client looks for a sign-in service', async () => {
-    for (const path of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-authorization-server', '/.well-known/openid-configuration']) {
-      const res = await send(path);
-      expect([res.status, res.headers.get('Content-Type')]).toEqual([404, 'application/json; charset=utf-8']);
-    }
   });
 
   it('refuses GET and DELETE: there is no stream and no session', async () => {

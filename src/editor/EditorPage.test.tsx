@@ -46,6 +46,7 @@ function rootIn(el: HTMLElement): Root {
 function fakeApi(overrides: Partial<ApiClient> = {}): ApiClient {
   return {
     listMaps: vi.fn(), createMap: vi.fn(), deleteMap: vi.fn(), saveTheme: vi.fn(async () => {}),
+    allowApp: vi.fn(), listApps: vi.fn(), disconnectApp: vi.fn(),
     uploadImage: vi.fn(async () => ({ key: 'img/abcdefghijklmnopqrstu/k.png' })),
     getMap: vi.fn(async () => ({ map, etag: '"server"' })),
     saveMap: vi.fn(async (m: MindMap) => ({ map: { ...m, version: m.version + 1, title: m.root.text }, etag: '"e2"' })),

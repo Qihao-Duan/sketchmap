@@ -44,6 +44,7 @@ function stubApi({ session = { signedIn: false, email: null, google: false }, li
       if (typeof session !== 'function') Object.assign(session, { signedIn: false, email: null });
       return new Response(null, { status: 204 });
     }
+    if (url === '/api/connections') return Response.json([]);
     if (url === '/api/maps' && method === 'GET' && listStatus !== 200) return Response.json({ error: 'Unauthorized' }, { status: listStatus });
     if (method === 'POST' && url.endsWith('/images')) return Response.json({ key: stubKey });
     if (method === 'POST') return Response.json({ id, title: 'Central topic', layout: 'map', version: 1, updatedAt: 't', root: { id: 'r', text: 'Central topic', children: [] } }, { status: 201 });

@@ -9,6 +9,7 @@ import './app.css';
 
 const ListPage = lazy(() => import('./list/ListPage').then((m) => ({ default: m.ListPage })));
 const EditorPage = lazy(() => import('./editor/EditorPage').then((m) => ({ default: m.EditorPage })));
+const ConnectPage = lazy(() => import('./connect/ConnectPage').then((m) => ({ default: m.ConnectPage })));
 const ViewPage = lazy(() => import('./view/ViewPage').then((m) => ({ default: m.ViewPage })));
 
 // Set by vite.config.ts: the local key under `npm run dev` on this machine, null in every build.
@@ -41,6 +42,7 @@ function App() {
       {route.name === 'list' && <ListPage />}
       {route.name === 'editor' && <EditorPage id={route.id} />}
       {route.name === 'view' && <ViewPage id={route.id} />}
+      {route.name === 'connect' && <ConnectPage />}
       {route.name === 'notFound' && (
         <div className="center">
           <p>Page not found. <a href="/">All maps</a></p>

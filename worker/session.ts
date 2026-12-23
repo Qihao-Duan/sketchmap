@@ -3,6 +3,10 @@
 // read it, only this Worker can make or change one. The sign-in note is plain base64url(JSON), unsigned:
 // see worker/google.ts for why.
 
+import { base64url, fromBase64url } from '../src/shared/base64url';
+
+export { base64url, fromBase64url };
+
 /** `__Host-`: the browser accepts the cookie only from this exact host, over HTTPS, for the whole site. */
 export const SESSION_COOKIE = '__Host-sm_session';
 export const SIGNIN_COOKIE = '__Host-sm_signin';
@@ -20,21 +24,6 @@ export interface Session {
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-export function base64url(bytes: Uint8Array): string {
-  let binary = '';
-  for (const b of bytes) binary += String.fromCharCode(b);
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-export function fromBase64url(text: string): Uint8Array | null {
-  if (!/^[A-Za-z0-9_-]*$/.test(text)) return null;
-  try {
-    return Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
-  } catch {
-    return null;
-  }
-}
-
 /** Parses JSON that came from outside; null instead of throwing. */
 export function parseJson(text: string): unknown {
   try {
@@ -48,7 +37,7 @@ export function parseJson(text: string): unknown {
  * The signing key is derived from the owner key, one per purpose. So there is no second secret to keep,
  * changing the owner key ends every session, and a cookie sealed for one purpose is no good for another.
  */
-async function signingKey(ownerKey: string, purpose: string): Promise<CryptoKey> {
+export async function signingKey(ownerKey: string, purpose: string): Promise<CryptoKey> {
   const base = await crypto.subtle.importKey('raw', encoder.encode(ownerKey), 'HKDF', false, ['deriveKey']);
   return crypto.subtle.deriveKey(
     { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: encoder.encode(`sketchmap ${purpose} v1`) },

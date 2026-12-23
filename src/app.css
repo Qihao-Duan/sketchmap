@@ -125,6 +125,12 @@ body { background: var(--paper); color: var(--ink); font-family: var(--ui); font
 .list .theme-pick { margin-left: auto; }
 .toolbar .theme-pick { padding: 0 2px 0 6px; }
 .key-prompt input { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); }
+.key-prompt.connect { max-width: 460px; }
+.connect ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+.connect p { margin: 0; }
+.connect h1 { overflow-wrap: anywhere; }
+.connect .check { display: flex; align-items: baseline; gap: 8px; cursor: pointer; }
+.key-prompt button:disabled { opacity: 0.6; cursor: default; }
 .key-prompt button, .dialog button.primary { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 8px; padding: 9px 12px; font-weight: 700; cursor: pointer; }
 .dialog button:not(.primary) { background: none; border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; color: var(--ink); cursor: pointer; }
 .center { min-height: 100%; display: grid; place-items: center; padding: 16px; box-sizing: border-box; }
@@ -157,6 +163,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .list button { font: 600 13px/1 var(--ui); border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 8px; padding: 8px 10px; cursor: pointer; }
 .list button.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
 .list button.danger { color: var(--warn); }
+.apps { margin-top: 36px; }
+.apps h2 { font: 400 24px/1.1 var(--hand); margin: 0 0 8px; }
+.apps p { margin: 0; }
+.apps code { overflow-wrap: anywhere; user-select: all; }
 .credits { margin-top: 32px; font-size: 12px; }
 .credits a { color: inherit; }
 

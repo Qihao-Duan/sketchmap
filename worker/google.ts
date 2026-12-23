@@ -45,9 +45,12 @@ export function googleEnabled(env: Env): boolean {
 
 const random = (bytes: number) => base64url(crypto.getRandomValues(new Uint8Array(bytes)));
 
+/** Long enough for the address an AI app sends the browser to (/connect?…), and still fits in the cookie. */
+const MAX_NEXT = 2500;
+
 /** Where to go after signing in: a path on this site and nothing else, so the link can't be used to bounce people elsewhere. */
 export function safeNext(next: string | null, origin: string): string {
-  if (!next || next.length > 200 || !next.startsWith('/') || /^\/[/\\]/.test(next) || /[\\\u0000-\u001f\u007f]/.test(next)) return '/';
+  if (!next || next.length > MAX_NEXT || !next.startsWith('/') || /^\/[/\\]/.test(next) || /[\\\u0000-\u001f\u007f]/.test(next)) return '/';
   try {
     const url = new URL(next, origin);
     // The parser tidies the path ("/.//x" becomes "//x"), so the result is checked again, not the input.

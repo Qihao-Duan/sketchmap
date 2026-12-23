@@ -42,9 +42,9 @@ export async function settled(page: Page): Promise<void> {
 
 
 /** Calls a tool of the connector, as an AI app does, and returns its answer. */
-export async function callTool(request: APIRequestContext, name: string, args: Record<string, unknown>): Promise<string> {
+export async function callTool(request: APIRequestContext, name: string, args: Record<string, unknown>, key = 'e2e-connector-key-0123456789abcdef'): Promise<string> {
   const res = await request.post('/mcp', {
-    headers: { Authorization: 'Bearer e2e-connector-key-0123456789abcdef', Accept: 'application/json, text/event-stream' },
+    headers: { Authorization: `Bearer ${key}`, Accept: 'application/json, text/event-stream' },
     data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
   });
   expect(res.status()).toBe(200);

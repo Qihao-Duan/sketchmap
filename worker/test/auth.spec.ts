@@ -166,7 +166,7 @@ describe('signing in with Google', () => {
     expect((await signIn({ state: 'forged' })).tokenFetch).not.toHaveBeenCalled();
   });
 
-  it.each(['//evil.example/x', 'https://evil.example/', '/\\evil.example', 'e/abc', '/ok\r\nSet-Cookie: x=1', `/${'a'.repeat(300)}`])(
+  it.each(['//evil.example/x', 'https://evil.example/', '/\\evil.example', 'e/abc', '/ok\r\nSet-Cookie: x=1', `/${'a'.repeat(3000)}`])(
     'after signing in, goes only to a page of this site: %j falls back to the map list',
     async (next) => {
       expect((await signIn({ next })).back.headers.get('Location')).toBe('/');
@@ -181,6 +181,14 @@ describe('signing in with Google', () => {
     }
     expect(safeNext('/.//evil.example', site)).toBe('/');
     expect(safeNext('/e/abc/../def?x=1', site)).toBe('/e/def?x=1');
+  });
+
+  it('keeps the long address an AI app sends the browser to, in a cookie a browser still accepts', async () => {
+    const next = `/connect?client_id=${'a'.repeat(1500)}&redirect_uri=${encodeURIComponent('http://127.0.0.1:1455/callback')}&state=${'s'.repeat(800)}`;
+    const { start, back } = await signIn({ next });
+    expect(back.headers.get('Location')).toBe(next);
+    expect(setCookies(start)[0].length).toBeLessThan(4096);
+    expect(safeNext(`/${'a'.repeat(2500)}`, 'https://maps.test')).toBe('/');
   });
 
   it('keeps a normal page address, with its query', async () => {

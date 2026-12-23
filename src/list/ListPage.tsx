@@ -8,6 +8,7 @@ import { importXmind, readXmindResources, XmindError } from '../io/xmind';
 import { findNode } from '../model/tree';
 import { parseRich } from '../shared/rich';
 import type { MapSummary } from '../shared/types';
+import { ConnectedApps } from './ConnectedApps';
 import { ThemePicker } from '../ThemePicker';
 
 export function ListPage({ go = (url: string) => location.assign(url) }: { go?: (url: string) => void }) {
@@ -203,6 +204,7 @@ export function ListPage({ go = (url: string) => location.assign(url) }: { go?: 
           ))}
         </ul>
       )}
+      <ConnectedApps api={api} onError={fail} />
       <footer className="muted credits">
         Handwriting fonts: Excalifont and Xiaolai, under the <a href="/fonts/OFL.txt">SIL Open Font License 1.1</a>.
       </footer>

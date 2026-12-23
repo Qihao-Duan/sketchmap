@@ -34,6 +34,18 @@ describe('api client', () => {
     expect(res.etag).toBe('"e2"');
   });
 
+  it('lets an app in, lists the connected apps and disconnects one, all with the owner key', async () => {
+    const app = { id: 'a', name: 'Codex', where: '127.0.0.1', madeAt: 't', usedAt: 't' };
+    const f = fakeFetch((url, init) => (init.method === 'DELETE' ? new Response(null, { status: 204 }) : Response.json(url === '/api/connect' ? { to: 'http://127.0.0.1/?code=c' } : [app])));
+    const api = createApi(() => 'k', f.impl);
+    expect(await api.allowApp('?client_id=x')).toBe('http://127.0.0.1/?code=c');
+    expect(await api.listApps()).toEqual([app]);
+    await api.disconnectApp('a/b');
+    expect(f.calls.map((c) => [c.init.method ?? 'GET', c.url, c.init.body ?? null, header(c.init, 'Authorization')])).toEqual([
+      ['POST', '/api/connect', '{"query":"?client_id=x"}', 'Bearer k'], ['GET', '/api/connections', null, 'Bearer k'], ['DELETE', '/api/connections/a%2Fb', null, 'Bearer k'],
+    ]);
+  });
+
   it('turns error responses into ApiError with status, message and current ETag', async () => {
     const f = fakeFetch(() => Response.json({ error: 'The map changed since you loaded it' }, { status: 409, headers: { ETag: '"e9"' } }));
     const err = await createApi(() => 'k', f.impl).saveMap(map, '"e1"').catch((e) => e);

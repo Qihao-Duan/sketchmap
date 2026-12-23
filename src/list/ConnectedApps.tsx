@@ -1,0 +1,57 @@
+import { useCallback, useEffect, useState } from 'react';
+import type { ApiClient, ConnectedApp } from '../api/client';
+
+interface Props {
+  api: Pick<ApiClient, 'listApps' | 'disconnectApp'>;
+  onError(e: unknown): void;
+}
+
+const day = (iso: string) => new Date(iso).toLocaleDateString();
+
+/** Under the map list: the AI apps that may use the maps, and how to connect one. */
+export function ConnectedApps({ api, onError }: Props) {
+  const [apps, setApps] = useState<ConnectedApp[]>([]);
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const refresh = useCallback(() => api.listApps().then(setApps, onError), [api, onError]);
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const disconnect = async (id: string) => {
+    try {
+      await api.disconnectApp(id);
+      setConfirmId(null);
+      await refresh();
+    } catch (e) {
+      onError(e);
+    }
+  };
+
+  return (
+    <section className="apps">
+      <h2>AI apps</h2>
+      <p className="muted">To connect Claude, Codex or another AI app, give it this address: <code>{location.origin}/mcp</code></p>
+      {apps.length > 0 && (
+        <ul className="maps">
+          {apps.map((a) => (
+            <li key={a.id}>
+              <span className="title">{a.name}</span>
+              <span className="muted">
+                {a.where === 'claude.ai' || a.where === 'claude.com' ? `${a.where}, ` : ''}connected {day(a.madeAt)}, last used {day(a.usedAt)}
+              </span>
+              {confirmId === a.id ? (
+                <>
+                  <span>End its access?</span>
+                  <button type="button" className="danger" onClick={() => void disconnect(a.id)}>Disconnect</button>
+                  <button type="button" onClick={() => setConfirmId(null)}>Keep</button>
+                </>
+              ) : (
+                <button type="button" onClick={() => setConfirmId(a.id)}>Disconnect…</button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
