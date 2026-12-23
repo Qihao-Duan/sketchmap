@@ -64,6 +64,7 @@ worker/      Cloudflare Worker: API routes, auth, R2 access, security headers
 | `/` | Your maps (title, last edited), plus "New map". Needs the owner key or a Google sign-in. |
 | `/e/:id` | The editor. Needs the owner key or a Google sign-in. |
 | `/m/:id` | The read-only view used as the Notion embed. Public to anyone with the link. |
+| `/connect?…` | An AI app sends the browser here; the owner allows it or not. Needs the owner key or a Google sign-in. |
 
 The owner key is a long random secret, stored as a Worker secret. Each browser asks for it once and then keeps it in `localStorage`. The one exception is the local dev server on the developer's own machine: it reads its local key from `.dev.vars` and hands it to the page, so the local site never asks. A build never carries a key, and neither does a dev server opened to other machines.
 
@@ -89,7 +90,14 @@ Asked for so that a new machine needs no key. It is for the owner's own Google a
 
 A Model Context Protocol server at `/mcp`, for Claude (Code and claude.ai), Codex and Gemini CLI. The user chose these apps, and that an AI may read, create and edit.
 
-- **Access:** a secret of its own, `MCP_KEY`, sent as `Authorization: Bearer` or `X-Api-Key` and compared in constant time. Not set, shorter than 32 characters, or equal to `OWNER_KEY`: `/mcp` answers 404. The owner key is refused there, and this key is refused by `/api/*`. No OAuth: that would take a sign-in service and storage for its grants, and only the Gemini and ChatGPT web apps need it (Google's help page limits those to the US; OpenAI lists full support for Business, Enterprise and Edu).
+- **Access (changed 2026-12-23: the user found the key setup far too complicated and asked to sign in instead):** the site is its own small OAuth 2.1 service (`worker/connect.ts`; rules shared with the page in `src/shared/connect.ts`). An app refused at `/mcp` finds `/.well-known/oauth-protected-resource[/mcp]` and `/.well-known/oauth-authorization-server`, registers at `POST /oauth/register`, sends the browser to `/connect`, and trades its code at `POST /oauth/token`. The owner, signed in as for editing, presses Allow there (`POST /api/connect`).
+  - **Registering stores nothing:** the client id is the app's name and addresses in base64url, unsigned. Anyone may register anything anyway, and a signature would hand strangers something made with the owner key.
+  - **Answers go only to** `http://127.0.0.1`, `localhost` or `[::1]` (any port), or exactly Claude's callback on claude.ai or claude.com. So a crafted link cannot carry a code to a stranger's site. Another hosted app needs its callback added in `src/shared/connect.ts`.
+  - **PKCE (S256) is required;** a code works once, for ten minutes, for the app and address it was made for.
+  - **One pass per connection, no refresh token.** Every request looks the connection up, so ending it works at once, which is what short-lived tokens are for; and several windows of one app that share a login cannot spoil it for each other by renewing it. It ends on Disconnect, after 90 days without use, when the owner key changes, or when the Google account that allowed it may no longer edit.
+  - **Storage:** `connections/<id>.json` in R2, with HMAC fingerprints (key derived from the owner key) of the code and the pass, never the values. All later writes are conditional, so a code cannot be used twice and a use cannot bring back a deleted connection.
+  - **`MCP_KEY` is optional now,** for apps that cannot sign in: sent as `Authorization: Bearer` or `X-Api-Key`, at least 32 characters and not the owner key, else ignored. The owner key is refused at `/mcp`; keys and passes are refused at `/api/*`.
+  - Tried with the real Codex 0.179.0, Claude Code 2.1.355 and the sign-in code of Gemini CLI 0.34.0 against the built Worker.
 - **`/.well-known/*` answers 404.** Clients look there for a sign-in service, and any unknown address gets the app's page.
 - **Library:** `@modelcontextprotocol/server`, one server object per request, no session, no storage. It speaks the 2025 protocol versions and 2026-07-28.
 - **Tools:** `list_maps`, `search_maps`, `read_map`, `list_backups` (read-only); `create_map`, `add_topics` (additive); `update_topics`, `move_topics`, `remove_topics`, `restore_backup` (marked destructive, so that apps ask). No tool deletes a map.
@@ -348,7 +356,10 @@ One Worker with static assets serves the built app and `/api/*` on the same orig
 | `PUT /api/maps/:id` | owner | Save. Body: the map. Header `If-Match: <etag>` → `409` if someone else saved first. |
 | `DELETE /api/maps/:id` | owner | Delete the map, its images and its backups |
 | `POST /api/maps/:id/images` | owner | Upload one image (png/jpeg/webp/gif, ≤ 5 MB), returns `{ key }` |
-| `POST /mcp` | connector key | The connector for AI apps (section 2) |
+| `POST /mcp` | an app's pass, or the connector key | The connector for AI apps (section 2) |
+| `/.well-known/oauth-*`, `POST /oauth/register`, `POST /oauth/token` | none | How an AI app signs in (section 2) |
+| `POST /api/connect` | owner | Allow an app |
+| `GET /api/connections`, `DELETE /api/connections/:id` | owner | The connected apps; end one's access |
 | `GET /img/:key` | none | Serve the image. Headers: `Cache-Control: public, max-age=31536000, immutable` and `X-Content-Type-Options: nosniff` |
 
 - **Storage:**

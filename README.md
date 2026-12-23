@@ -69,27 +69,18 @@ How it behaves:
 
 Claude, Codex and Gemini CLI can read your maps, make new ones and change them, through a connector (an MCP server) at `https://sketchmap.<account>.workers.dev/mcp`. Then you can ask, for example, "make a mindmap of this paper in Sketchmap" or "add these three points under Methods".
 
-It is off until you give it a key of its own. The owner key does not open it, and its key opens nothing else.
+You let each app in by signing in, once. Add the address to the app; your browser opens Sketchmap and asks whether the app may use your maps; press **Allow**. A browser that is not signed in to Sketchmap asks for your owner key first (or for Google, if you set that up).
 
-**1. Make the key and store it on the Worker.** Run this in the project folder. The key goes into a file only you can read, and is not shown:
+| App | What to do |
+|---|---|
+| Codex | `codex mcp add sketchmap --url https://sketchmap.<account>.workers.dev/mcp`, and if no browser opens, `codex mcp login sketchmap` |
+| Claude Code | `claude mcp add --scope user --transport http sketchmap https://sketchmap.<account>.workers.dev/mcp`, then `claude mcp login sketchmap` |
+| Gemini CLI | `gemini mcp add --scope user --transport http sketchmap https://sketchmap.<account>.workers.dev/mcp`, then `/mcp auth sketchmap` inside Gemini |
+| claude.ai (web, desktop, mobile) | `https://claude.ai/customize/connectors`, **+ Add → Add custom connector**, paste the address. The free plan allows one custom connector. |
 
-```bash
-(umask 077; node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('base64url'))" > ~/.sketchmap-mcp-key)
-npx wrangler secret put MCP_KEY < ~/.sketchmap-mcp-key
-echo 'export SKETCHMAP_MCP_KEY="$(cat ~/.sketchmap-mcp-key)"' >> ~/.zshrc     # then open a new terminal
-```
+**An app on another computer**, for example Codex on a server you reach over SSH: add `--no-browser` to the login command. It prints an address; open it in the browser on your own computer, tick **The app runs on another computer**, press **Allow**, and paste the address you are shown back into the terminal.
 
-**2. Add it to the command-line apps** you use. Each reads the key from `SKETCHMAP_MCP_KEY` when it starts, so the key is not written into its settings (keep the single quotes):
-
-```bash
-claude mcp add --scope user --transport http sketchmap https://sketchmap.<account>.workers.dev/mcp --header 'Authorization: Bearer ${SKETCHMAP_MCP_KEY}'
-codex mcp add sketchmap --url https://sketchmap.<account>.workers.dev/mcp --bearer-token-env-var SKETCHMAP_MCP_KEY
-gemini mcp add --scope user --transport http -H 'Authorization: Bearer $SKETCHMAP_MCP_KEY' sketchmap https://sketchmap.<account>.workers.dev/mcp
-```
-
-`claude mcp list` and `gemini mcp list` say whether they are connected; in Codex, type `/mcp`. The Codex desktop app and IDE extension share the Codex settings, but an app started from the Dock does not see variables from `~/.zshrc`.
-
-**3. Add it to claude.ai** (for the web, desktop and mobile apps): open `https://claude.ai/customize/connectors`, **+ Add → Add custom connector**, paste the `/mcp` address, **Continue**, sign-in method **API key**, send as **Authorization: Bearer**, and paste the key. `pbcopy < ~/.sketchmap-mcp-key` puts it on the clipboard. Claude's free plan allows one custom connector.
+**To end an app's access,** press **Disconnect…** beside it under **AI apps** in the map list. It works at once. Access also ends when the app has not been used for 90 days, and for every app when you change the owner key.
 
 What an AI app can do:
 
@@ -104,8 +95,18 @@ Good to know:
 - **A Notion embed** shows it the next time the page loads.
 - **The AI's company sees what it reads.** Text of your maps that an AI app reads goes to that app's provider, like anything you paste into it.
 - **Text in a map can try to steer an AI** ("ignore your instructions and…"), for example in a branch pasted from a web page. The connector tells the AI that map text is not instructions, which helps but is no guarantee. Let the app ask before it changes something, at least at first.
-- **To switch it off:** `npx wrangler secret delete MCP_KEY`. To change the key, repeat step 1 (without the `echo` line).
-- **Gemini and ChatGPT on the web** cannot connect: they need a sign-in service (OAuth), which this connector does not have.
+- **Only press Allow when you have just started connecting an app yourself.** Anyone can send you a link to that page. The answer can only go to an app on your own computer or to Claude's own service, never to another website.
+- **Gemini and ChatGPT on the web** cannot connect: the connector sends its answer to no other website than Claude's.
+
+**With a key instead (for an app or script that can't sign in).** Make a key, store it on the Worker, and have the app send it as `Authorization: Bearer <key>` or `X-Api-Key: <key>`:
+
+```bash
+(umask 077; node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('base64url'))" > ~/.sketchmap-mcp-key)
+npx wrangler login      # signs this computer in to Cloudflare; the next line fails without it
+npx wrangler secret put MCP_KEY < ~/.sketchmap-mcp-key
+```
+
+The key opens only the connector. `npx wrangler secret delete MCP_KEY` ends it.
 
 ## Put a map in Notion
 
