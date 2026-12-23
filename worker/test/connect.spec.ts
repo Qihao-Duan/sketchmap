@@ -120,6 +120,20 @@ describe('registering an app', () => {
     for (const body of ['', 'nope', 'null', '5', '[]']) expect(await failure(await register(body))).toEqual([400, 'invalid_client_metadata']);
     expect((await register({ redirect_uris: [LOCAL], software_statement: 'x'.repeat(30_000) })).status).toBe(413);
   });
+
+  it('stops reading a body that is too long, also when its length is not given', async () => {
+    for (const path of ['/oauth/register', '/oauth/token']) {
+      let read = 0;
+      const body = new ReadableStream<Uint8Array>({
+        pull(c) {
+          if (++read > 1000) c.close();
+          else c.enqueue(new Uint8Array(10_000).fill(120));
+        },
+      });
+      expect((await send(path, { method: 'POST', body })).status).toBe(413);
+      expect(read).toBeLessThan(20);
+    }
+  });
 });
 
 describe('allowing an app', () => {
@@ -196,6 +210,18 @@ describe('trading the code for a pass', () => {
     expect(await status(pass)).toBe(200);
   });
 
+  it('waits and tries again when the storage refuses a second write so soon after the first', async () => {
+    const client = await newClient();
+    const code = await allow(client);
+    const real = E.MAPS.put.bind(E.MAPS);
+    const put = vi.spyOn(E.MAPS, 'put').mockRejectedValueOnce(new Error('put: Reduce your concurrent request rate for the same object. (10058)')).mockImplementation(real as never);
+    const res = await trade(client, code);
+    expect([res.status, put.mock.calls.length]).toEqual([200, 2]);
+    expect(await status(((await res.json()) as { access_token: string }).access_token)).toBe(200);
+    put.mockRestore();
+    expect(await failure(await trade(client, code))).toEqual([400, 'invalid_grant']);
+  });
+
   it('needs the app that asked, its secret, and the same address', async () => {
     const client = await newClient();
     const other = await newClient('Other');
@@ -230,6 +256,37 @@ describe('trading the code for a pass', () => {
     for (const token of [code, `sm_${code}`]) expect(await status(token)).toBe(401);
     const pass = ((await (await trade(client, code)).json()) as { access_token: string }).access_token;
     expect(await failure(await trade(client, pass.slice(3)))).toEqual([400, 'invalid_grant']);
+  });
+});
+
+describe('storage that is not as it should be', () => {
+  it('one unreadable connection blocks neither the list nor allowing an app, and opens nothing', async () => {
+    const pass = await connect('Good');
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const bad = 'B'.repeat(21);
+    for (const text of ['not json', 'null', '5', '{}', '{"usedAt":"x","pass":"y","name":"Bad"}']) {
+      await E.MAPS.put(`connections/${bad}.json`, text);
+      expect((await apps()).map((a) => a.name), text).toEqual(['Good']);
+      await connect('Again');
+      expect(await status(`sm_${bad}.${'A'.repeat(43)}`), text).toBe(401);
+      for (const a of await apps()) if (a.name === 'Again') await asOwner(`/api/connections/${a.id}`, { method: 'DELETE' });
+    }
+    expect(errors).toHaveBeenCalled();
+    expect(await status(pass)).toBe(200);
+  });
+
+  it('a pass whose last use can’t be read has run out', async () => {
+    const pass = await connect();
+    const [{ key }] = (await E.MAPS.list({ prefix: 'connections/' })).objects;
+    const c = (await (await E.MAPS.get(key))!.json()) as object;
+    await E.MAPS.put(key, JSON.stringify({ ...c, usedAt: 'x' }));
+    expect(await status(pass)).toBe(401);
+  });
+
+  it('an app is still allowed when the clean-up fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(E.MAPS, 'list').mockRejectedValueOnce(new Error('storage is busy'));
+    expect((await press(question(await newClient()))).status).toBe(200);
   });
 });
 

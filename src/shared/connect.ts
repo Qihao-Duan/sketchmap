@@ -48,9 +48,13 @@ function sameRedirect(asked: Redirect, registered: string): boolean {
 const MAX_NAME = 60;
 const MAX_ID = 1500;
 
-/** The name an app gives itself, as one short line: no line breaks, invisible signs or signs that turn the text around. */
+/**
+ * The name an app gives itself, as one short line: no line breaks, no signs that turn the text around or show as
+ * nothing (the last five are letters that do), and no pile of accents. It can still say anything: the page shows
+ * it by itself, never inside a sentence of ours.
+ */
 const cleanName = (name: string): string =>
-  name.slice(0, 1000).replace(/[\p{C}\p{Z}]+/gu, ' ').trim().slice(0, MAX_NAME).replace(/[\uD800-\uDBFF]$/, '').trim() || 'An app without a name';
+  name.slice(0, 1000).replace(/[\p{C}\p{Z}\u115F\u1160\u2800\u3164\uFFA0]+/gu, ' ').replace(/(\p{M}{2})\p{M}+/gu, '$1').trim().slice(0, MAX_NAME).replace(/[\uD800-\uDBFF]$/, '').trim() || 'An app without a name';
 
 export interface Client {
   name: string;

@@ -37,6 +37,7 @@ describe('ConnectedApps', () => {
     const { api } = await render([codex, claude]);
     expect(rows().map((r) => r.querySelector('.title')!.textContent)).toEqual(['Codex', 'Claude']);
     expect(rows()[1].textContent).toContain('claude.ai');
+    expect(rows()[0].textContent).toContain(new Date(codex.madeAt).toLocaleString()); // with the time: two logins of one app are told apart
     await click(rows()[0], 'Disconnect…');
     expect(api.disconnectApp).not.toHaveBeenCalled();
     await click(rows()[0], 'Keep');

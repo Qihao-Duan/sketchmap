@@ -6,7 +6,7 @@ interface Props {
   onError(e: unknown): void;
 }
 
-const day = (iso: string) => new Date(iso).toLocaleDateString();
+const when = (iso: string) => new Date(iso).toLocaleString();
 
 /** Under the map list: the AI apps that may use the maps, and how to connect one. */
 export function ConnectedApps({ api, onError }: Props) {
@@ -30,14 +30,14 @@ export function ConnectedApps({ api, onError }: Props) {
   return (
     <section className="apps">
       <h2>AI apps</h2>
-      <p className="muted">To connect Claude, Codex or another AI app, give it this address: <code>{location.origin}/mcp</code></p>
+      <p className="muted">To connect Claude, Codex or Gemini CLI, give it this address: <code>{location.origin}/mcp</code></p>
       {apps.length > 0 && (
         <ul className="maps">
           {apps.map((a) => (
             <li key={a.id}>
               <span className="title">{a.name}</span>
               <span className="muted">
-                {a.where === 'claude.ai' || a.where === 'claude.com' ? `${a.where}, ` : ''}connected {day(a.madeAt)}, last used {day(a.usedAt)}
+                {a.where === 'claude.ai' || a.where === 'claude.com' ? `${a.where}, ` : ''}connected {when(a.madeAt)}, last used {new Date(a.usedAt).toLocaleDateString()}
               </span>
               {confirmId === a.id ? (
                 <>

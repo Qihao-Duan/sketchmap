@@ -232,7 +232,8 @@ test('an AI app signs in through the browser, uses the maps, and is disconnected
     const res = await page.goto(ask('one'));
     expect(res!.headers()['content-security-policy']).toContain("frame-ancestors 'none'");
     await enterOwnerKey(page);
-    await expect(page.getByRole('heading', { name: 'Let “Test app” use your maps?' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Let this app use your maps?' })).toBeVisible();
+    await expect(page.locator('.app-name')).toHaveText('Test app');
     await page.getByRole('button', { name: 'Don’t allow' }).click();
     await expect(page.getByText('You can close this window')).toBeVisible();
     expect(Object.fromEntries(answers[0].searchParams)).toEqual({ error: 'access_denied', state: 'one', iss: issuer });

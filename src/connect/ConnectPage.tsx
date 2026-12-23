@@ -26,15 +26,15 @@ function Question({ query, asked, go }: { query: string; asked: ConnectRequest; 
   const [elsewhere, setElsewhere] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  /** The address that takes the answer to the app, once there is one. */
-  const [answer, setAnswer] = useState<string>();
+  /** Once there is an answer: the address that takes it to the app, or null for no. */
+  const [answer, setAnswer] = useState<string | null>();
   const { name, redirect } = asked;
 
   if (access.state === 'checking') return <p className="muted">Loading…</p>;
   if (access.state === 'out') {
     return <SignIn google={access.google} next={`/connect${query}`} message={access.message} onRetry={access.unreachable ? recheck : undefined} onKey={enterKey} />;
   }
-  if (answer !== undefined) return <Answered name={name} answer={answer} paste={elsewhere} />;
+  if (answer !== undefined) return <Answered answer={answer} paste={elsewhere} />;
 
   const allow = async () => {
     setBusy(true);
@@ -51,15 +51,22 @@ function Question({ query, asked, go }: { query: string; asked: ConnectRequest; 
     }
   };
 
+  const refuse = () => {
+    // This browser can't reach an app on another computer: that app is told nothing and gives up by itself.
+    if (elsewhere) setAnswer(null);
+    else go(answerUrl(asked, location.origin, { error: 'access_denied' }));
+  };
+
   return (
     <div className="key-prompt connect">
-      <h1>Let “{name}” use your maps?</h1>
+      <h1>Let this app use your maps?</h1>
+      <p>It calls itself <span className="app-name">{name}</span></p>
       <ul>
-        <li>It can read all your maps, make new ones, and add, change and remove topics. A map is copied before each change, so it can be taken back.</li>
+        <li>It can read all your maps, make new ones, and add, change and remove topics. The map is copied before each change, and you can ask the app to take one back.</li>
         <li>It cannot delete a map.</li>
         <li>The answer goes to {redirect.local ? <>an app on this computer ({redirect.host})</> : <strong>{redirect.host}</strong>}.</li>
       </ul>
-      <p><strong>Only allow this if you have just started connecting an app yourself.</strong> The name is what the app calls itself.</p>
+      <p><strong>Only allow this if you have just started connecting an app yourself.</strong>{!redirect.local && ' If you did not start this in your own Claude account just now, someone else’s account could get in.'}</p>
       {redirect.local && (
         <label className="check">
           <input type="checkbox" checked={elsewhere} onChange={(e) => setElsewhere(e.target.checked)} />
@@ -68,20 +75,22 @@ function Question({ query, asked, go }: { query: string; asked: ConnectRequest; 
       )}
       {error && <p role="alert" className="error">{error}</p>}
       <button type="button" disabled={busy} onClick={() => void allow()}>Allow</button>
-      <button type="button" className="retry" disabled={busy} onClick={() => go(answerUrl(asked, location.origin, { error: 'access_denied' }))}>Don’t allow</button>
+      <button type="button" className="retry" disabled={busy} onClick={refuse}>Don’t allow</button>
       {access.email && <p className="muted">Signed in as {access.email}</p>}
     </div>
   );
 }
 
 /** After Allow. An app on another computer can't be reached from this browser, so its answer is carried over by hand. */
-function Answered({ name, answer, paste }: { name: string; answer: string; paste: boolean }) {
+function Answered({ answer, paste }: { answer: string | null; paste: boolean }) {
   const [copied, setCopied] = useState(false);
-  if (!paste) return <p className="muted" role="status">Going back to {name}…</p>;
+  if (answer === null) return <p role="status">Not allowed. You can close this page, and stop the app if it is still waiting.</p>;
+  if (!paste) return <p className="muted" role="status">Going back to the app…</p>;
   return (
     <div className="key-prompt connect">
       <h1>Allowed</h1>
-      <p>Copy this address and paste it where {name} is waiting. It works once, for ten minutes.</p>
+      <p>Copy this address and paste it into the terminal where you started connecting. It works once, for ten minutes.</p>
+      <p><strong>Send it to nobody</strong> and paste it nowhere else: whoever has it can read and change your maps.</p>
       <input readOnly aria-label="Address to paste" value={answer} onFocus={(e) => e.target.select()} />
       <button type="button" onClick={() => void navigator.clipboard?.writeText(answer).then(() => setCopied(true), () => {})}>{copied ? 'Copied' : 'Copy'}</button>
     </div>

@@ -128,7 +128,7 @@ body { background: var(--paper); color: var(--ink); font-family: var(--ui); font
 .key-prompt.connect { max-width: 460px; }
 .connect ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
 .connect p { margin: 0; }
-.connect h1 { overflow-wrap: anywhere; }
+.connect .app-name { display: block; margin-top: 4px; padding: 8px 10px; background: var(--surface-2); border-radius: 8px; font-weight: 700; overflow-wrap: anywhere; }
 .connect .check { display: flex; align-items: baseline; gap: 8px; cursor: pointer; }
 .key-prompt button:disabled { opacity: 0.6; cursor: default; }
 .key-prompt button, .dialog button.primary { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 8px; padding: 9px 12px; font-weight: 700; cursor: pointer; }

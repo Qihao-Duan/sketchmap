@@ -45,7 +45,8 @@ describe('ConnectPage', () => {
   it('says which app asks, what it may do and where the answer goes; asks nothing of the server yet', async () => {
     const calls = stubApi();
     const go = await render();
-    expect(container.querySelector('h1')!.textContent).toBe('Let “Codex” use your maps?');
+    expect(container.querySelector('h1')!.textContent).toBe('Let this app use your maps?');
+    expect(container.querySelector('.app-name')!.textContent).toBe('Codex'); // on a line of its own: the app chose it
     expect(container.textContent).toContain('It can read all your maps');
     expect(container.textContent).toContain('It cannot delete a map');
     expect(container.textContent).toContain('an app on this computer (127.0.0.1)');
@@ -62,7 +63,7 @@ describe('ConnectPage', () => {
     expect(calls).toEqual([{ url: '/api/connect', method: 'POST', auth: 'Bearer k', body: { query: search } }]);
     expect(go.mock.calls).toEqual([[TO]]);
     expect(button('Allow')).toBeUndefined(); // one press, one connection
-    expect(container.textContent).toContain('Going back to Codex');
+    expect(container.textContent).toContain('Going back to the app');
   });
 
   it('for an app on another computer, shows the address to paste there instead of going to it', async () => {
@@ -72,13 +73,25 @@ describe('ConnectPage', () => {
     await click('Allow');
     expect(go).not.toHaveBeenCalled();
     expect(container.querySelector<HTMLInputElement>('input[readonly]')!.value).toBe(TO);
-    expect(container.textContent).toContain('paste it where Codex is waiting');
+    expect(container.textContent).toContain('paste it into the terminal where you started connecting');
+    expect(container.textContent).toContain('Send it to nobody');
+    expect(container.textContent).not.toContain('Codex'); // the app's own words don't belong in this instruction
+  });
+
+  it('for an app on another computer, says no without going to an address that isn’t there', async () => {
+    const calls = stubApi();
+    const go = await render();
+    await act(async () => { container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(); });
+    await click('Don’t allow');
+    expect([go.mock.calls, calls]).toEqual([[], []]);
+    expect(container.textContent).toContain('Not allowed');
   });
 
   it('for Claude’s own service, names it and offers no such choice', async () => {
     stubApi();
     await render(query({}, 'Claude', CLAUDE));
     expect(container.textContent).toContain('The answer goes to claude.ai');
+    expect(container.textContent).toContain('in your own Claude account');
     expect(container.querySelector('input[type="checkbox"]')).toBeNull();
   });
 

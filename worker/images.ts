@@ -1,5 +1,5 @@
 import { newMapId, newNodeId } from '../src/model/ids';
-import { errorResponse, json } from './http';
+import { errorResponse, json, readCapped } from './http';
 import type { Env } from './index';
 
 export const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
@@ -15,31 +15,6 @@ export function sniffImage(b: Uint8Array): { ext: 'png' | 'jpg' | 'webp' | 'gif'
   if (at(0, 0x47, 0x49, 0x46, 0x38) && (b[4] === 0x37 || b[4] === 0x39) && b[5] === 0x61) return { ext: 'gif', type: 'image/gif' };
   if (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) return { ext: 'webp', type: 'image/webp' };
   return null;
-}
-
-/** Reads a request body, giving up past `max` bytes even when Content-Length is missing or wrong (no full buffering). */
-async function readCapped(request: Request, max: number): Promise<Uint8Array | null> {
-  if (!request.body) return new Uint8Array(0);
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > max) {
-      await reader.cancel();
-      return null;
-    }
-    chunks.push(value);
-  }
-  const out = new Uint8Array(total);
-  let at = 0;
-  for (const c of chunks) {
-    out.set(c, at);
-    at += c.byteLength;
-  }
-  return out;
 }
 
 /** POST /api/maps/:id/images (owner only): stores one image under the map and returns its key. */

@@ -15,7 +15,7 @@ import { newMapId } from '../src/model/ids';
 import { answerUrl, clientId, isOurs, readClientId, readConnectRequest, readRedirect, SCOPE } from '../src/shared/connect';
 import { sameKey, type Who } from './auth';
 import { allowedEmails, googleEnabled } from './google';
-import { API_HEADERS, errorResponse, json } from './http';
+import { API_HEADERS, errorResponse, json, readCapped } from './http';
 import type { Env } from './index';
 import { base64url, parseJson, signingKey } from './session';
 
@@ -55,11 +55,16 @@ function split(value: string | null): { id: string; secret: string } | null {
   return m && { id: m[1], secret: m[2] };
 }
 
-const expired = (c: Connection, now = Date.now()) => now - Date.parse(c.usedAt) > (c.pass ? UNUSED_MS : CODE_MS);
+/** Also when the date can't be read. */
+const expired = (c: Connection, now = Date.now()) => !(now - Date.parse(c.usedAt) <= (c.pass ? UNUSED_MS : CODE_MS));
 
 async function load(id: string, env: Env): Promise<{ connection: Connection; etag: string } | null> {
   const stored = await env.MAPS.get(objectKey(id));
-  return stored && { connection: await stored.json<Connection>(), etag: stored.etag };
+  if (!stored) return null;
+  const connection = parseJson(await stored.text()) as Connection | null;
+  if (typeof connection?.usedAt === 'string') return { connection, etag: stored.etag };
+  console.error(`${objectKey(id)} can't be read; it is passed over.`);
+  return null;
 }
 
 /** Stores a connection; over an earlier version only if that is still the stored one. */
@@ -68,6 +73,21 @@ const store = (id: string, connection: Connection, env: Env, etag?: string) =>
     ...(etag ? { onlyIf: { etagMatches: etag } } : {}),
     httpMetadata: { contentType: 'application/json' },
   });
+
+/**
+ * The same, for a write that may come moments after another to the same connection: the app collects its pass
+ * as soon as the owner has pressed Allow, and R2 takes one write a second per key and refuses the next (429).
+ */
+async function storeSoon(...args: Parameters<typeof store>): ReturnType<typeof store> {
+  for (let left = 2; ; left--) {
+    try {
+      return await store(...args);
+    } catch (e) {
+      if (left === 0) throw e;
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+    }
+  }
+}
 
 /** Every connection in use. Those that ran out are deleted on the way. */
 async function connections(env: Env): Promise<Array<Connection & { id: string }>> {
@@ -96,7 +116,7 @@ export async function allowApp(request: Request, env: Env, who: Who): Promise<Re
   const { origin } = new URL(request.url);
   const asked = readConnectRequest(new URLSearchParams(body.query), origin);
   if ('problem' in asked) return errorResponse(400, asked.problem);
-  await connections(env); // clears away what ran out
+  await connections(env).catch((e) => console.error(e)); // clears away what ran out; if that fails, next time
   const [id, code, now] = [newMapId(), secret(), new Date().toISOString()];
   await store(id, {
     name: asked.name,
@@ -149,8 +169,8 @@ const refuse = (error: string, description: string, status = 400) => json({ erro
 /** The body, or null when it is larger than anything an app has to say here. */
 async function smallBody(request: Request): Promise<string | null> {
   if (Number(request.headers.get('Content-Length') ?? 0) > MAX_BODY) return null;
-  const bytes = await request.arrayBuffer(); // not text(): that warns about a form
-  return bytes.byteLength > MAX_BODY ? null : new TextDecoder().decode(bytes);
+  const bytes = await readCapped(request, MAX_BODY);
+  return bytes && new TextDecoder().decode(bytes);
 }
 
 async function register(request: Request): Promise<Response> {
@@ -195,7 +215,7 @@ async function token(request: Request, env: Env): Promise<Response> {
 
   const pass = secret();
   const { code: _spent, ...rest } = found.connection;
-  const kept = await store(code.id, { ...rest, usedAt: new Date().toISOString(), pass: await print(pass, 'pass', env) }, env, found.etag);
+  const kept = await storeSoon(code.id, { ...rest, usedAt: new Date().toISOString(), pass: await print(pass, 'pass', env) }, env, found.etag);
   if (!kept) return used(); // another request was first, or the app was disconnected
   return json({ access_token: `sm_${code.id}.${pass}`, token_type: 'Bearer', scope: SCOPE });
 }
